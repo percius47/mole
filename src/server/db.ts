@@ -1,6 +1,11 @@
-import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
+import {
+  DatabaseSync,
+  type SQLInputValue,
+  type SQLOutputValue,
+  type StatementSync,
+} from "node:sqlite";
 import { DEFAULT_COST_MODELS } from "../shared/costs.js";
 import { newId, nowIso } from "../shared/ids.js";
 import type {
@@ -16,23 +21,75 @@ import type {
   TriggerRunRow,
 } from "../shared/types.js";
 
+/** Coerce BigInt columns (e.g. *_time_ns) to number — matches better-sqlite3 ergonomics. */
+function coerceValue(v: SQLOutputValue): unknown {
+  return typeof v === "bigint" ? Number(v) : v;
+}
+function coerceRow(
+  row: Record<string, SQLOutputValue> | undefined
+): Record<string, unknown> | undefined {
+  if (!row) return undefined;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(row)) out[k] = coerceValue(v);
+  return out;
+}
+
 export class MoleDb {
-  readonly db: Database.Database;
+  /** Underlying Node built-in SQLite handle (no native addons / node-gyp). */
+  readonly db: DatabaseSync;
   readonly path: string;
 
   constructor(dbPath: string) {
-    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    if (dbPath !== ":memory:") {
+      fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    }
     this.path = dbPath;
-    this.db = new Database(dbPath);
-    this.db.pragma("journal_mode = WAL");
-    this.db.pragma("synchronous = NORMAL");
-    this.db.pragma("foreign_keys = ON");
+    this.db = new DatabaseSync(dbPath);
+    // Match prior better-sqlite3 pragmas via exec (DatabaseSync has no .pragma()).
+    this.db.exec("PRAGMA journal_mode = WAL");
+    this.db.exec("PRAGMA synchronous = NORMAL");
+    this.db.exec("PRAGMA foreign_keys = ON");
     this.migrate();
+  }
+
+  /**
+   * Prepare with bare named-parameter binding (`{ span_id }` ↔ `@span_id`)
+   * and BigInt→number coercion for large INTEGER columns (nanosecond timestamps).
+   */
+  prepare(sql: string): StatementSync {
+    const stmt = this.db.prepare(sql);
+    stmt.setAllowBareNamedParameters(true);
+    // Nanosecond epoch values exceed Number.MAX_SAFE_INTEGER — read as BigInt first.
+    stmt.setReadBigInts(true);
+    const origGet = stmt.get.bind(stmt);
+    const origAll = stmt.all.bind(stmt);
+    stmt.get = ((...args: Parameters<StatementSync["get"]>) =>
+      coerceRow(origGet(...args))) as StatementSync["get"];
+    stmt.all = ((...args: Parameters<StatementSync["all"]>) =>
+      origAll(...args).map((r) => coerceRow(r)!)) as StatementSync["all"];
+    return stmt;
+  }
+
+  /** Synchronous transaction helper (DatabaseSync has no .transaction()). */
+  withTransaction<T>(fn: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = fn();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (err) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        /* ignore */
+      }
+      throw err;
+    }
   }
 
   close(): void {
     try {
-      this.db.pragma("wal_checkpoint(TRUNCATE)");
+      this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
     } catch {
       /* ignore */
     }
@@ -40,9 +97,9 @@ export class MoleDb {
   }
 
   healthCheck(): { ok: boolean; traces: number; spans: number } {
-    const traces = this.db.prepare("SELECT COUNT(*) AS c FROM traces").get() as { c: number };
-    const spans = this.db.prepare("SELECT COUNT(*) AS c FROM spans").get() as { c: number };
-    this.db.prepare("SELECT 1").get();
+    const traces = this.prepare("SELECT COUNT(*) AS c FROM traces").get() as { c: number };
+    const spans = this.prepare("SELECT COUNT(*) AS c FROM spans").get() as { c: number };
+    this.prepare("SELECT 1").get();
     return { ok: true, traces: traces.c, spans: spans.c };
   }
 
@@ -188,9 +245,9 @@ export class MoleDb {
       CREATE INDEX IF NOT EXISTS idx_annotations_span ON annotations(span_id);
     `);
 
-    const count = this.db.prepare("SELECT COUNT(*) AS c FROM cost_models").get() as { c: number };
+    const count = this.prepare("SELECT COUNT(*) AS c FROM cost_models").get() as { c: number };
     if (count.c === 0) {
-      const ins = this.db.prepare(
+      const ins = this.prepare(
         `INSERT INTO cost_models (id, model_pattern, input_per_1m, output_per_1m, updated_at)
          VALUES (?, ?, ?, ?, ?)`
       );
@@ -201,9 +258,9 @@ export class MoleDb {
     }
 
     // Seed useful default triggers once
-    const tCount = this.db.prepare("SELECT COUNT(*) AS c FROM triggers").get() as { c: number };
+    const tCount = this.prepare("SELECT COUNT(*) AS c FROM triggers").get() as { c: number };
     if (tCount.c === 0) {
-      const seed = this.db.prepare(
+      const seed = this.prepare(
         `INSERT INTO triggers (id, name, enabled, match_json, action_type, action_config_json, cooldown_sec, created_at)
          VALUES (?, ?, 1, ?, 'notify_ui', '{}', ?, ?)`
       );
@@ -247,18 +304,18 @@ export class MoleDb {
   }
 
   getCostModels(): CostModelRow[] {
-    return this.db
+    return this
       .prepare("SELECT * FROM cost_models ORDER BY model_pattern ASC")
-      .all() as CostModelRow[];
+      .all() as unknown as CostModelRow[];
   }
 
   upsertCostModel(pattern: string, inputPer1m: number, outputPer1m: number): CostModelRow {
-    const existing = this.db
+    const existing = this
       .prepare("SELECT * FROM cost_models WHERE model_pattern = ?")
-      .get(pattern) as CostModelRow | undefined;
+      .get(pattern) as unknown as CostModelRow | undefined;
     const ts = nowIso();
     if (existing) {
-      this.db
+      this
         .prepare(
           `UPDATE cost_models SET input_per_1m = ?, output_per_1m = ?, updated_at = ? WHERE id = ?`
         )
@@ -272,7 +329,7 @@ export class MoleDb {
       output_per_1m: outputPer1m,
       updated_at: ts,
     };
-    this.db
+    this
       .prepare(
         `INSERT INTO cost_models (id, model_pattern, input_per_1m, output_per_1m, updated_at)
          VALUES (?, ?, ?, ?, ?)`
@@ -284,7 +341,7 @@ export class MoleDb {
   ingestSpans(spans: NormalizedSpan[]): { traceIds: string[]; spanCount: number } {
     if (spans.length === 0) return { traceIds: [], spanCount: 0 };
 
-    const insertSpan = this.db.prepare(`
+    const insertSpan = this.prepare(`
       INSERT INTO spans (
         span_id, trace_id, parent_span_id, name, span_kind, service_name, project_name,
         session_id, environment, start_time_ns, end_time_ns, duration_ms, status_code,
@@ -319,8 +376,8 @@ export class MoleDb {
         duration_ms=excluded.duration_ms
     `);
 
-    const getTrace = this.db.prepare("SELECT * FROM traces WHERE trace_id = ?");
-    const upsertTrace = this.db.prepare(`
+    const getTrace = this.prepare("SELECT * FROM traces WHERE trace_id = ?");
+    const upsertTrace = this.prepare(`
       INSERT INTO traces (
         trace_id, service_name, project_name, session_id, environment, root_span_name,
         start_time_ns, end_time_ns, duration_ms, span_count, status,
@@ -352,7 +409,7 @@ export class MoleDb {
         updated_at=excluded.updated_at
     `);
 
-    const upsertSession = this.db.prepare(`
+    const upsertSession = this.prepare(`
       INSERT INTO sessions (
         session_id, project_name, service_name, environment, trace_count, span_count,
         start_time_ns, end_time_ns, has_error, total_tokens, estimated_cost_usd, updated_at
@@ -380,7 +437,7 @@ export class MoleDb {
       byTrace.set(s.traceId, list);
     }
 
-    const ensureTrace = this.db.prepare(`
+    const ensureTrace = this.prepare(`
       INSERT INTO traces (
         trace_id, service_name, project_name, session_id, environment, root_span_name,
         start_time_ns, end_time_ns, duration_ms, span_count, status,
@@ -390,7 +447,7 @@ export class MoleDb {
       ON CONFLICT(trace_id) DO NOTHING
     `);
 
-    const run = this.db.transaction(() => {
+    this.withTransaction(() => {
       for (const [traceId, group] of byTrace) {
         const seed = group[0]!;
         const seedStart = Math.min(...group.map((x) => x.startTimeNs));
@@ -437,10 +494,10 @@ export class MoleDb {
           });
         }
 
-        const existing = getTrace.get(traceId) as TraceRow | undefined;
-        const allSpans = this.db
+        const existing = getTrace.get(traceId) as unknown as TraceRow | undefined;
+        const allSpans = this
           .prepare("SELECT * FROM spans WHERE trace_id = ? ORDER BY start_time_ns ASC")
-          .all(traceId) as SpanRow[];
+          .all(traceId) as unknown as SpanRow[];
 
         const root =
           allSpans.find((x) => !x.parent_span_id) ??
@@ -477,7 +534,7 @@ export class MoleDb {
 
         if (existing) {
           // Recompute absolute from all spans to avoid double-count on conflict updates
-          this.db
+          this
             .prepare(
               `UPDATE traces SET
                 service_name=?, project_name=?, session_id=?, environment=?, root_span_name=?,
@@ -530,10 +587,10 @@ export class MoleDb {
         }
 
         if (sessionId) {
-          const sessionSpans = this.db
+          const sessionSpans = this
             .prepare("SELECT * FROM spans WHERE session_id = ?")
-            .all(sessionId) as SpanRow[];
-          const sessionTraces = this.db
+            .all(sessionId) as unknown as SpanRow[];
+          const sessionTraces = this
             .prepare("SELECT DISTINCT trace_id FROM spans WHERE session_id = ?")
             .all(sessionId) as Array<{ trace_id: string }>;
           const sStart = Math.min(...sessionSpans.map((x) => x.start_time_ns));
@@ -556,7 +613,7 @@ export class MoleDb {
             updated_at: nowIso(),
           });
           // Fix upsert double-count: rewrite absolute values
-          this.db
+          this
             .prepare(
               `UPDATE sessions SET
                 trace_count=?, span_count=?, start_time_ns=?, end_time_ns=?,
@@ -578,7 +635,6 @@ export class MoleDb {
       }
     });
 
-    run();
     return { traceIds: [...byTrace.keys()], spanCount: spans.length };
   }
 
@@ -597,7 +653,7 @@ export class MoleDb {
     const limit = Math.min(opts.limit ?? 50, 200);
     const cursor = opts.cursor ?? 0;
     const where: string[] = [];
-    const params: unknown[] = [];
+    const params: SQLInputValue[] = [];
 
     if (opts.service) {
       where.push("service_name = ?");
@@ -645,7 +701,7 @@ export class MoleDb {
       LIMIT ? OFFSET ?
     `;
     params.push(limit + 1, cursor);
-    const rows = this.db.prepare(sql).all(...params) as TraceRow[];
+    const rows = this.prepare(sql).all(...params) as unknown as TraceRow[];
     const hasMore = rows.length > limit;
     return {
       items: hasMore ? rows.slice(0, limit) : rows,
@@ -654,19 +710,19 @@ export class MoleDb {
   }
 
   getTrace(traceId: string): { trace: TraceRow; spans: SpanRow[] } | null {
-    const trace = this.db.prepare("SELECT * FROM traces WHERE trace_id = ?").get(traceId) as
+    const trace = this.prepare("SELECT * FROM traces WHERE trace_id = ?").get(traceId) as
       | TraceRow
       | undefined;
     if (!trace) return null;
-    const spans = this.db
+    const spans = this
       .prepare("SELECT * FROM spans WHERE trace_id = ? ORDER BY start_time_ns ASC")
-      .all(traceId) as SpanRow[];
+      .all(traceId) as unknown as SpanRow[];
     return { trace, spans };
   }
 
   getSpan(spanId: string): SpanRow | null {
     return (
-      (this.db.prepare("SELECT * FROM spans WHERE span_id = ?").get(spanId) as SpanRow) ?? null
+      (this.prepare("SELECT * FROM spans WHERE span_id = ?").get(spanId) as unknown as SpanRow) ?? null
     );
   }
 
@@ -680,7 +736,7 @@ export class MoleDb {
     limit?: number;
   }): SessionRow[] {
     const where: string[] = [];
-    const params: unknown[] = [];
+    const params: SQLInputValue[] = [];
     if (opts.environment && opts.environment !== "all") {
       where.push("environment = ?");
       params.push(opts.environment);
@@ -691,13 +747,13 @@ export class MoleDb {
     }
     const limit = Math.min(opts.limit ?? 50, 200);
     params.push(limit);
-    return this.db
+    return this
       .prepare(
         `SELECT * FROM sessions
          ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
          ORDER BY updated_at DESC LIMIT ?`
       )
-      .all(...params) as SessionRow[];
+      .all(...params) as unknown as SessionRow[];
   }
 
   addAnnotation(input: {
@@ -715,10 +771,10 @@ export class MoleDb {
       label: input.label ?? null,
       score: input.score ?? null,
       note: input.note ?? null,
-      annotator_kind: (input.annotatorKind as AnnotationRow["annotator_kind"]) ?? "human",
+      annotator_kind: (input.annotatorKind as unknown as AnnotationRow["annotator_kind"]) ?? "human",
       created_at: nowIso(),
     };
-    this.db
+    this
       .prepare(
         `INSERT INTO annotations (id, span_id, trace_id, label, score, note, annotator_kind, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
@@ -737,14 +793,14 @@ export class MoleDb {
   }
 
   listAnnotations(spanId: string): AnnotationRow[] {
-    return this.db
+    return this
       .prepare("SELECT * FROM annotations WHERE span_id = ? ORDER BY created_at DESC")
-      .all(spanId) as AnnotationRow[];
+      .all(spanId) as unknown as AnnotationRow[];
   }
 
   analytics(opts: { environment?: string; sinceNs?: number } = {}): AnalyticsSummary {
     const where: string[] = [];
-    const params: unknown[] = [];
+    const params: SQLInputValue[] = [];
     if (opts.environment && opts.environment !== "all") {
       where.push("environment = ?");
       params.push(opts.environment);
@@ -755,8 +811,8 @@ export class MoleDb {
     }
     const w = where.length ? `WHERE ${where.join(" AND ")}` : "";
 
-    const traces = this.db.prepare(`SELECT * FROM traces ${w}`).all(...params) as TraceRow[];
-    const spans = this.db.prepare(`SELECT * FROM spans ${w}`).all(...params) as SpanRow[];
+    const traces = this.prepare(`SELECT * FROM traces ${w}`).all(...params) as unknown as TraceRow[];
+    const spans = this.prepare(`SELECT * FROM spans ${w}`).all(...params) as unknown as SpanRow[];
 
     const durations = traces.map((t) => t.duration_ms).sort((a, b) => a - b);
     const p = (arr: number[], q: number) =>
@@ -833,22 +889,22 @@ export class MoleDb {
 
   pruneOlderThan(days: number): { deletedTraces: number } {
     const cutoffNs = (Date.now() - days * 86_400_000) * 1e6;
-    const del = this.db.prepare("DELETE FROM traces WHERE end_time_ns < ?").run(cutoffNs);
-    this.db.prepare("DELETE FROM sessions WHERE end_time_ns < ?").run(cutoffNs);
-    return { deletedTraces: del.changes };
+    const del = this.prepare("DELETE FROM traces WHERE end_time_ns < ?").run(cutoffNs);
+    this.prepare("DELETE FROM sessions WHERE end_time_ns < ?").run(cutoffNs);
+    return { deletedTraces: Number(del.changes) };
   }
 
   // --- triggers / insights / repo scans ---
 
   listTriggers(): TriggerRow[] {
-    return this.db
+    return this
       .prepare("SELECT * FROM triggers ORDER BY created_at DESC")
-      .all() as TriggerRow[];
+      .all() as unknown as TriggerRow[];
   }
 
   getTrigger(id: string): TriggerRow | null {
     return (
-      (this.db.prepare("SELECT * FROM triggers WHERE id = ?").get(id) as TriggerRow) ?? null
+      (this.prepare("SELECT * FROM triggers WHERE id = ?").get(id) as unknown as TriggerRow) ?? null
     );
   }
 
@@ -865,13 +921,13 @@ export class MoleDb {
       name: input.name,
       enabled: input.enabled === false ? 0 : 1,
       match_json: JSON.stringify(input.match ?? {}),
-      action_type: input.actionType as TriggerRow["action_type"],
+      action_type: input.actionType as unknown as TriggerRow["action_type"],
       action_config_json: JSON.stringify(input.actionConfig ?? {}),
       cooldown_sec: input.cooldownSec ?? 60,
       last_fired_at: null,
       created_at: nowIso(),
     };
-    this.db
+    this
       .prepare(
         `INSERT INTO triggers (id, name, enabled, match_json, action_type, action_config_json, cooldown_sec, last_fired_at, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -909,7 +965,7 @@ export class MoleDb {
       name: patch.name ?? cur.name,
       enabled: patch.enabled === undefined ? cur.enabled : patch.enabled ? 1 : 0,
       match_json: patch.match !== undefined ? JSON.stringify(patch.match) : cur.match_json,
-      action_type: (patch.actionType as TriggerRow["action_type"]) ?? cur.action_type,
+      action_type: (patch.actionType as unknown as TriggerRow["action_type"]) ?? cur.action_type,
       action_config_json:
         patch.actionConfig !== undefined
           ? JSON.stringify(patch.actionConfig)
@@ -918,7 +974,7 @@ export class MoleDb {
       last_fired_at:
         patch.lastFiredAt !== undefined ? patch.lastFiredAt : cur.last_fired_at,
     };
-    this.db
+    this
       .prepare(
         `UPDATE triggers SET name=?, enabled=?, match_json=?, action_type=?, action_config_json=?, cooldown_sec=?, last_fired_at=? WHERE id=?`
       )
@@ -936,7 +992,7 @@ export class MoleDb {
   }
 
   deleteTrigger(id: string): boolean {
-    return this.db.prepare("DELETE FROM triggers WHERE id = ?").run(id).changes > 0;
+    return Number(this.prepare("DELETE FROM triggers WHERE id = ?").run(id).changes) > 0;
   }
 
   addTriggerRun(input: {
@@ -955,7 +1011,7 @@ export class MoleDb {
       output_json: input.output != null ? JSON.stringify(input.output) : null,
       fired_at: nowIso(),
     };
-    this.db
+    this
       .prepare(
         `INSERT INTO trigger_runs (id, trigger_id, trace_id, span_id, status, output_json, fired_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)`
@@ -973,9 +1029,9 @@ export class MoleDb {
   }
 
   listTriggerRuns(limit = 50): TriggerRunRow[] {
-    return this.db
+    return this
       .prepare("SELECT * FROM trigger_runs ORDER BY fired_at DESC LIMIT ?")
-      .all(limit) as TriggerRunRow[];
+      .all(limit) as unknown as TriggerRunRow[];
   }
 
   addInsight(input: {
@@ -999,7 +1055,7 @@ export class MoleDb {
       created_at: nowIso(),
       read: 0,
     };
-    this.db
+    this
       .prepare(
         `INSERT INTO insights (id, kind, title, body, severity, trace_id, span_id, environment, created_at, read)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`
@@ -1019,9 +1075,9 @@ export class MoleDb {
   }
 
   listInsights(limit = 50): InsightRow[] {
-    return this.db
+    return this
       .prepare("SELECT * FROM insights ORDER BY created_at DESC LIMIT ?")
-      .all(limit) as InsightRow[];
+      .all(limit) as unknown as InsightRow[];
   }
 
   saveRepoScan(input: {
@@ -1030,13 +1086,13 @@ export class MoleDb {
     status: string;
     patch?: unknown;
   }): { id: string } {
-    const existing = this.db
+    const existing = this
       .prepare("SELECT id FROM repo_scans WHERE repo_path = ? ORDER BY updated_at DESC LIMIT 1")
       .get(input.repoPath) as { id: string } | undefined;
     const id = existing?.id ?? newId("scan");
     const ts = nowIso();
     if (existing) {
-      this.db
+      this
         .prepare(
           `UPDATE repo_scans SET detected_json=?, status=?, patch_json=?, updated_at=? WHERE id=?`
         )
@@ -1048,7 +1104,7 @@ export class MoleDb {
           id
         );
     } else {
-      this.db
+      this
         .prepare(
           `INSERT INTO repo_scans (id, repo_path, detected_json, status, patch_json, updated_at)
            VALUES (?, ?, ?, ?, ?, ?)`
@@ -1074,7 +1130,7 @@ export class MoleDb {
     updated_at: string;
   } | null {
     return (
-      (this.db
+      (this
         .prepare(
           "SELECT * FROM repo_scans WHERE repo_path = ? ORDER BY updated_at DESC LIMIT 1"
         )
@@ -1096,7 +1152,7 @@ export class MoleDb {
     const since = (Date.now() - opts.windowSec * 1000) * 1e6;
     if (opts.environment) {
       return (
-        this.db
+        this
           .prepare(
             `SELECT COUNT(*) AS c FROM spans WHERE status_code='error' AND start_time_ns >= ? AND environment = ?`
           )
@@ -1104,7 +1160,7 @@ export class MoleDb {
       ).c;
     }
     return (
-      this.db
+      this
         .prepare(`SELECT COUNT(*) AS c FROM spans WHERE status_code='error' AND start_time_ns >= ?`)
         .get(since) as { c: number }
     ).c;
@@ -1113,7 +1169,7 @@ export class MoleDb {
   countToolCallsInTrace(traceId: string, toolName?: string): number {
     if (toolName) {
       return (
-        this.db
+        this
           .prepare(
             `SELECT COUNT(*) AS c FROM spans WHERE trace_id=? AND span_kind='tool' AND name=?`
           )
@@ -1121,7 +1177,7 @@ export class MoleDb {
       ).c;
     }
     return (
-      this.db
+      this
         .prepare(`SELECT COUNT(*) AS c FROM spans WHERE trace_id=? AND span_kind='tool'`)
         .get(traceId) as { c: number }
     ).c;

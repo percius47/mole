@@ -16,15 +16,15 @@
   "scripts": {
     "build": "npm run build:design && npm run build:server && npm run build:web && npm run build:landing",
     "build:design": "npm run build --workspace=@mole/design-system",
-    "build:server": "tsc -p tsconfig.json",
+    "build:server": "tsc -p tsconfig.json && node scripts/postbuild-cli.mjs",
     "build:web": "npm run build --workspace=@mole/web",
     "build:landing": "npm run build --workspace=@mole/landing",
-    "dev:server": "tsx src/cli/index.ts start --no-open",
+    "dev:server": "NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx src/cli/index.ts start --no-open",
     "dev:web": "npm run dev --workspace=@mole/web",
     "typecheck": "tsc -p tsconfig.json --noEmit && npm run typecheck --workspace=@mole/design-system && npm run typecheck --workspace=@mole/web && npm run typecheck --workspace=@mole/landing",
-    "test": "vitest run",
-    "test:watch": "vitest",
-    "mole": "tsx src/cli/index.ts",
+    "test": "NODE_OPTIONS=--disable-warning=ExperimentalWarning vitest run",
+    "test:watch": "NODE_OPTIONS=--disable-warning=ExperimentalWarning vitest",
+    "mole": "NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx src/cli/index.ts",
     "prepublishOnly": "npm run build"
   },
   "workspaces": [
@@ -33,18 +33,16 @@
     "apps/landing"
   ],
   "engines": {
-    "node": ">=22"
+    "node": ">=22.5"
   },
   "dependencies": {
     "@hono/node-server": "^1.14.1",
-    "better-sqlite3": "^11.9.1",
     "cac": "^6.7.14",
     "hono": "^4.7.5",
     "open": "^10.1.0",
     "protobufjs": "^7.4.0"
   },
   "devDependencies": {
-    "@types/better-sqlite3": "^7.6.12",
     "@types/node": "^22.13.10",
     "playwright": "^1.66.1",
     "tsx": "^4.19.3",

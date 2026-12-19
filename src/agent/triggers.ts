@@ -325,6 +325,11 @@ export async function evaluateTriggersForSpans(
       }
 
       const result = await runAction(trg, span, bus);
+      // Update in-memory last_fired_at immediately so later spans in this same
+      // OTLP batch respect the cooldown (DB write alone wouldn't refresh `trg`).
+      const firedAt = new Date().toISOString();
+      trg.last_fired_at = firedAt;
+      db.updateTrigger(trg.id, { lastFiredAt: firedAt });
       db.addTriggerRun({
         triggerId: trg.id,
         traceId: span.traceId,
@@ -332,7 +337,6 @@ export async function evaluateTriggersForSpans(
         status: result.status,
         output: result.output,
       });
-      db.updateTrigger(trg.id, { lastFiredAt: new Date().toISOString() });
 
       const insightSeverity =
         span.statusCode === "error" || match.rule === "pii_secret" ? "error" : "warn";

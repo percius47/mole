@@ -36,6 +36,7 @@ describe("span filter helpers", () => {
 
   it("respects MOLE_SAMPLE_RATE", () => {
     expect(parseSampleRate("0.5")).toBe(0.5);
+    expect(parseSampleRate("0")).toBe(0);
     expect(shouldSample(1)).toBe(true);
     expect(shouldSample(0)).toBe(false);
     expect(shouldSample(0.5, () => 0.4)).toBe(true);

@@ -34,6 +34,22 @@ Parameters:
     Default: 0.0.0.0/0
     Description: CIDR allowed to reach Mole ports (tighten in production)
 
+Mappings:
+  InstanceArchMap:
+    t3.small:
+      Arch: x86_64
+    t3.medium:
+      Arch: x86_64
+    t4g.small:
+      Arch: arm64
+    t4g.medium:
+      Arch: arm64
+
+Conditions:
+  IsArmInstance: !Equals
+    - !FindInMap [InstanceArchMap, !Ref InstanceType, Arch]
+    - arm64
+
 Resources:
   MoleSecurityGroup:
     Type: AWS::EC2::SecurityGroup
@@ -62,7 +78,10 @@ Resources:
     Properties:
       InstanceType: !Ref InstanceType
       KeyName: !Ref KeyName
-      ImageId: {{resolve:ssm:/aws/service/ami-amazon-linux-2023/gp2}}
+      ImageId: !If
+        - IsArmInstance
+        - "{{resolve:ssm:/aws/service/ami-amazon-linux-2023/al2023-ami-kernel-default-arm64}}"
+        - "{{resolve:ssm:/aws/service/ami-amazon-linux-2023/al2023-ami-kernel-default-x86_64}}"
       SecurityGroupIds:
         - !Ref MoleSecurityGroup
       BlockDeviceMappings:
@@ -76,10 +95,19 @@ Resources:
           #!/bin/bash
           set -euxo pipefail
           dnf update -y
-          dnf install -y docker
+          dnf install -y docker git
           systemctl enable --now docker
           mkdir -p /opt/mole/data
-          docker pull ${MoleImage} || true
+
+          IMAGE='${MoleImage}'
+          if ! docker pull "$IMAGE"; then
+            echo "MoleImage pull failed; building locally from source"
+            rm -rf /opt/mole/src
+            git clone --depth 1 https://github.com/percius47/mole.git /opt/mole/src
+            docker build -t mole:local /opt/mole/src
+            IMAGE=mole:local
+          fi
+
           docker rm -f mole || true
           docker run -d --name mole --restart unless-stopped \
             -p 4318:4318 -p 80:4318 \
@@ -90,7 +118,7 @@ Resources:
             -e MOLE_RETENTION_DAYS='${RetentionDays}' \
             -e MOLE_CORS_ORIGIN='*' \
             -v /opt/mole/data:/data \
-            ${MoleImage}
+            "$IMAGE"
       Tags:
         - Key: Name
           Value: mole-tracer

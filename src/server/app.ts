@@ -201,10 +201,16 @@ export async function startMoleServer(config: ServerConfig): Promise<MoleServer>
 
   app.route("/api", createApiRoutes(db, bus));
 
+  // Unmatched /api/* must return JSON 404 — never fall through to SPA index.html.
+  app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));
+
   const uiDir = resolveUiDir(config);
   if (uiDir) {
     app.use("/*", serveStatic({ root: uiDir }));
     app.get("*", async (c) => {
+      if (c.req.path.startsWith("/api/") || c.req.path === "/api") {
+        return c.json({ error: "Not found" }, 404);
+      }
       const index = path.join(uiDir, "index.html");
       if (fs.existsSync(index)) {
         return c.html(fs.readFileSync(index, "utf8"));
