@@ -1,0 +1,17 @@
+node_modules/
+dist/
+*.db
+*.db-*
+.mole/
+.DS_Store
+coverage/
+*.log
+.env
+.env.*
+!.env.example
+apps/web/dist/
+apps/landing/dist/
+.vite/
+tmp/
+*.tgz
+.tracer/

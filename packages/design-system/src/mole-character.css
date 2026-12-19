@@ -1,0 +1,192 @@
+.mole-character {
+  --mole-charcoal: #262a32;
+  --mole-clay: #e8a598;
+  --mole-sage: #6b8e78;
+  --mole-lamp: #f2a65a;
+  --mole-soil-a: #b85d3b;
+  --mole-soil-b: #d46a4c;
+  display: inline-flex;
+  line-height: 0;
+  user-select: none;
+}
+
+.mole-character__svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+/* —— idle: peek, blink, breathe, whisker twitch —— */
+.mole-character--idle .mole-character__body {
+  transform-origin: 120px 198px;
+  animation: mole-breathe 3.2s ease-in-out infinite;
+}
+
+.mole-character--idle .mole-character__eye {
+  transform-origin: center;
+  animation: mole-blink 4.8s ease-in-out infinite;
+}
+
+.mole-character--idle .mole-character__whiskers {
+  transform-origin: 120px 116px;
+  animation: mole-whisker 2.6s ease-in-out infinite;
+}
+
+.mole-character--idle .mole-character__dirt,
+.mole-character--idle .mole-character__rays,
+.mole-character--idle .mole-character__cone {
+  display: none;
+}
+
+/* —— digging: paw dig + dirt clumps —— */
+.mole-character--digging .mole-character__paw--left {
+  transform-origin: 74px 168px;
+  animation: mole-dig-l 0.55s ease-in-out infinite;
+}
+
+.mole-character--digging .mole-character__paw--right {
+  transform-origin: 166px 168px;
+  animation: mole-dig-r 0.55s ease-in-out infinite;
+  animation-delay: 0.27s;
+}
+
+.mole-character--digging .mole-character__body {
+  transform-origin: 120px 198px;
+  animation: mole-dig-bob 0.55s ease-in-out infinite;
+}
+
+.mole-character--digging .mole-character__clump--1 {
+  animation: mole-clump 0.9s ease-out infinite;
+}
+.mole-character--digging .mole-character__clump--2 {
+  animation: mole-clump 0.9s ease-out 0.15s infinite;
+}
+.mole-character--digging .mole-character__clump--3 {
+  animation: mole-clump 0.85s ease-out 0.3s infinite;
+}
+.mole-character--digging .mole-character__clump--4 {
+  animation: mole-clump 0.95s ease-out 0.45s infinite;
+}
+
+.mole-character--digging .mole-character__rays,
+.mole-character--digging .mole-character__cone {
+  display: none;
+}
+
+/* —— scanning: head tilt + sweeping cone —— */
+.mole-character--scanning .mole-character__head {
+  transform-origin: 120px 104px;
+  animation: mole-tilt 2.8s ease-in-out infinite;
+}
+
+.mole-character--scanning .mole-character__cone {
+  transform-origin: 120px 82px;
+  animation: mole-sweep 2.4s ease-in-out infinite;
+  opacity: 0.22;
+}
+
+.mole-character--scanning .mole-character__lamp-halo {
+  animation: mole-lamp-pulse 1.8s ease-in-out infinite;
+}
+
+.mole-character--scanning .mole-character__dirt,
+.mole-character--scanning .mole-character__rays {
+  display: none;
+}
+
+/* —— found: pop-up, wave, pulsing rays —— */
+.mole-character--found .mole-character__body {
+  transform-origin: 120px 198px;
+  animation: mole-pop 0.7s cubic-bezier(0.22, 1.2, 0.36, 1) both;
+}
+
+.mole-character--found .mole-character__paw--right {
+  transform-origin: 166px 168px;
+  animation: mole-wave 0.85s ease-in-out infinite;
+}
+
+.mole-character--found .mole-character__rays {
+  transform-origin: 120px 74px;
+  animation: mole-rays 1.2s ease-in-out infinite;
+}
+
+.mole-character--found .mole-character__lamp-halo {
+  animation: mole-lamp-pulse 1s ease-in-out infinite;
+}
+
+.mole-character--found .mole-character__dirt,
+.mole-character--found .mole-character__cone {
+  display: none;
+}
+
+@keyframes mole-breathe {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-3px); }
+}
+
+@keyframes mole-blink {
+  0%, 42%, 48%, 100% { transform: scaleY(1); }
+  45% { transform: scaleY(0.12); }
+}
+
+@keyframes mole-whisker {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(-2.5deg); }
+}
+
+@keyframes mole-dig-l {
+  0%, 100% { transform: rotate(0deg) translateY(0); }
+  50% { transform: rotate(-28deg) translateY(6px); }
+}
+
+@keyframes mole-dig-r {
+  0%, 100% { transform: rotate(0deg) translateY(0); }
+  50% { transform: rotate(28deg) translateY(6px); }
+}
+
+@keyframes mole-dig-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(4px); }
+}
+
+@keyframes mole-clump {
+  0% { opacity: 0; transform: translate(0, 0) scale(0.4); }
+  30% { opacity: 1; }
+  100% { opacity: 0; transform: translate(12px, -36px) scale(1); }
+}
+
+@keyframes mole-tilt {
+  0%, 100% { transform: rotate(-6deg); }
+  50% { transform: rotate(7deg); }
+}
+
+@keyframes mole-sweep {
+  0%, 100% { transform: rotate(-18deg); }
+  50% { transform: rotate(18deg); }
+}
+
+@keyframes mole-lamp-pulse {
+  0%, 100% { opacity: 0.55; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.18); }
+}
+
+@keyframes mole-pop {
+  0% { transform: translateY(18px) scale(0.92); }
+  100% { transform: translateY(0) scale(1); }
+}
+
+@keyframes mole-wave {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(-42deg) translateY(-4px); }
+}
+
+@keyframes mole-rays {
+  0%, 100% { opacity: 0.45; transform: scale(0.92); }
+  50% { opacity: 1; transform: scale(1.08); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mole-character * {
+    animation: none !important;
+  }
+}

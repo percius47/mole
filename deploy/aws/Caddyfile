@@ -1,0 +1,4 @@
+# Optional HTTPS reverse proxy for Mole (docker compose --profile https)
+{$MOLE_DOMAIN:localhost} {
+  reverse_proxy mole:4318
+}

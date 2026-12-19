@@ -1,0 +1,47 @@
+services:
+  mole:
+    build: .
+    image: mole:local
+    container_name: mole
+    restart: unless-stopped
+    ports:
+      - "${MOLE_PORT:-4318}:4318"
+    environment:
+      MOLE_HOST: "0.0.0.0"
+      MOLE_PORT: "4318"
+      MOLE_DB_PATH: /data/traces.db
+      MOLE_API_KEY: ${MOLE_API_KEY:-}
+      MOLE_RETENTION_DAYS: ${MOLE_RETENTION_DAYS:-14}
+      MOLE_CORS_ORIGIN: ${MOLE_CORS_ORIGIN:-*}
+    volumes:
+      - mole-data:/data
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4318/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  caddy:
+    image: caddy:2
+    profiles: ["https"]
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/aws/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - mole
+
+volumes:
+  mole-data:
+  caddy-data:
+  caddy-config:

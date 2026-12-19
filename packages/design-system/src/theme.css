@@ -1,0 +1,29 @@
+:root {
+  --mole-espresso: #1c1613;
+  --mole-espresso-deep: #120e0c;
+  --mole-soil: #2a221c;
+  --mole-soil-raised: #352c24;
+  --mole-loam: #3f342b;
+  --mole-bark: #5a4a3c;
+  --mole-amber: #e89b3c;
+  --mole-amber-soft: #f0b86a;
+  --mole-parchment: #f6efe4;
+  --mole-parchment-muted: #c9bba8;
+  --mole-moss: #4f9a6a;
+  --mole-rust: #d94e4e;
+  --mole-ink: #1c1613;
+  --mole-font-display: "Fraunces", "Iowan Old Style", Georgia, serif;
+  --mole-font-sans: "Plus Jakarta Sans", "Segoe UI", system-ui, sans-serif;
+  --mole-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --mole-radius-sm: 6px;
+  --mole-radius-md: 10px;
+  --mole-radius-lg: 16px;
+  --mole-radius-pill: 999px;
+  --mole-shadow: 0 18px 40px rgba(8, 6, 5, 0.45);
+  --mole-kind-agent: #e89b3c;
+  --mole-kind-llm: #7eb6ff;
+  --mole-kind-tool: #4f9a6a;
+  --mole-kind-retriever: #c4a1ff;
+  --mole-kind-chain: #f0b86a;
+  --mole-kind-internal: #c9bba8;
+}
