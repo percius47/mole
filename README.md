@@ -12,16 +12,16 @@ Mole is a clean-room, MIT-licensed OpenTelemetry tracer, local web dashboard, CL
 # From this repo
 npm install
 npm run build
-npx mole start          # http://127.0.0.1:4318
+npx @prushtech/mole start          # http://127.0.0.1:4318
 
 # In another terminal — explore the UI immediately
-npx mole test           # emits realistic multi-env agent traces
+npx @prushtech/mole test           # emits realistic multi-env agent traces
 
 # Instrument a target repo
-npx mole scan .
-npx mole init .         # dry-run unified diff (default)
-npx mole init . --apply
-npx mole undo .
+npx @prushtech/mole scan .
+npx @prushtech/mole init .         # dry-run unified diff (default)
+npx @prushtech/mole init . --apply
+npx @prushtech/mole undo .
 ```
 
 Point any OTLP exporter at Mole:

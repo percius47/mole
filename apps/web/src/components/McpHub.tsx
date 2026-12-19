@@ -24,7 +24,7 @@ function snippetClaude(url: string): string {
       mcpServers: {
         mole: {
           command: "npx",
-          args: ["mole", "mcp"],
+          args: ["@prushtech/mole", "mcp"],
           env: {},
         },
       },
