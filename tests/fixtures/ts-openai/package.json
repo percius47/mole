@@ -1,0 +1,10 @@
+{
+  "name": "fixture-ts-openai",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "openai": "^4.0.0",
+    "ai": "^4.0.0"
+  }
+}

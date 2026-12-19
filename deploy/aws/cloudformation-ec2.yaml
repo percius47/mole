@@ -1,0 +1,107 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Mole self-hosted OTLP tracer on EC2 (Docker + EBS + optional HTTPS ports)
+
+Parameters:
+  InstanceType:
+    Type: String
+    Default: t3.small
+    AllowedValues: [t3.small, t3.medium, t4g.small, t4g.medium]
+    Description: EC2 instance type
+  KeyName:
+    Type: AWS::EC2::KeyPair::KeyName
+    Description: SSH key pair name
+  ApiKey:
+    Type: String
+    NoEcho: true
+    MinLength: 8
+    Description: MOLE_API_KEY bearer token for OTLP ingest and API
+  RetentionDays:
+    Type: Number
+    Default: 14
+    MinValue: 1
+    Description: Automatic SQLite trace retention in days
+  MoleImage:
+    Type: String
+    Default: ghcr.io/percius47/mole:latest
+    Description: Container image for Mole
+  VolumeSize:
+    Type: Number
+    Default: 20
+    MinValue: 8
+    Description: EBS volume size (GiB) for SQLite data
+  AllowedCidr:
+    Type: String
+    Default: 0.0.0.0/0
+    Description: CIDR allowed to reach Mole ports (tighten in production)
+
+Resources:
+  MoleSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Mole OTLP + HTTP access
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: !Ref AllowedCidr
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: !Ref AllowedCidr
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: !Ref AllowedCidr
+        - IpProtocol: tcp
+          FromPort: 4318
+          ToPort: 4318
+          CidrIp: !Ref AllowedCidr
+
+  MoleInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: !Ref InstanceType
+      KeyName: !Ref KeyName
+      ImageId: {{resolve:ssm:/aws/service/ami-amazon-linux-2023/gp2}}
+      SecurityGroupIds:
+        - !Ref MoleSecurityGroup
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            VolumeSize: !Ref VolumeSize
+            VolumeType: gp3
+            DeleteOnTermination: false
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euxo pipefail
+          dnf update -y
+          dnf install -y docker
+          systemctl enable --now docker
+          mkdir -p /opt/mole/data
+          docker pull ${MoleImage} || true
+          docker rm -f mole || true
+          docker run -d --name mole --restart unless-stopped \
+            -p 4318:4318 -p 80:4318 \
+            -e MOLE_HOST=0.0.0.0 \
+            -e MOLE_PORT=4318 \
+            -e MOLE_DB_PATH=/data/traces.db \
+            -e MOLE_API_KEY='${ApiKey}' \
+            -e MOLE_RETENTION_DAYS='${RetentionDays}' \
+            -e MOLE_CORS_ORIGIN='*' \
+            -v /opt/mole/data:/data \
+            ${MoleImage}
+      Tags:
+        - Key: Name
+          Value: mole-tracer
+
+Outputs:
+  PublicIp:
+    Description: Public IP of the Mole EC2 instance
+    Value: !GetAtt MoleInstance.PublicIp
+  HealthzUrl:
+    Description: Health check URL
+    Value: !Sub http://${MoleInstance.PublicIp}:4318/healthz
+  OtlpEndpoint:
+    Description: OTEL_EXPORTER_OTLP_ENDPOINT value for prod/staging/dev apps
+    Value: !Sub http://${MoleInstance.PublicIp}:4318
