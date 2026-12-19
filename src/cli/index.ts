@@ -84,7 +84,8 @@ cli
       return;
     }
     const applied = applyInstrumentation(repoPath, { force: opts.force, mode });
-    const dbPath = path.join(process.cwd(), ".mole", "agent.db");
+    // Patch history lives under the target repo, not process.cwd().
+    const dbPath = path.join(applied.repoPath, ".mole", "agent.db");
     const db = new MoleDb(dbPath);
     db.saveRepoScan({
       repoPath: applied.repoPath,
@@ -100,9 +101,10 @@ cli
   .command("undo [path]", "Revert the last mole init patch")
   .action((repoPath = ".") => {
     const abs = path.resolve(repoPath);
-    const dbPath = path.join(process.cwd(), ".mole", "agent.db");
+    const moleDir = path.join(abs, ".mole");
+    const dbPath = path.join(moleDir, "agent.db");
     if (!fs.existsSync(dbPath)) {
-      console.error("No mole agent DB found (.mole/agent.db). Nothing to undo.");
+      console.error(`No mole agent DB found (${dbPath}). Nothing to undo.`);
       process.exitCode = 1;
       return;
     }
@@ -118,13 +120,13 @@ cli
       files: Array<{ path: string; previous: string | null; next: string }>;
     };
     undoInstrumentation(abs, patch);
-    db.saveRepoScan({
-      repoPath: abs,
-      detected: JSON.parse(scan.detected_json),
-      status: "reverted",
-      patch,
-    });
     db.close();
+    // Remove untracked .mole/ so git status is clean after a full undo.
+    try {
+      fs.rmSync(moleDir, { recursive: true, force: true });
+    } catch {
+      /* ignore */
+    }
     console.log(`Reverted patch for ${abs}`);
   });
 

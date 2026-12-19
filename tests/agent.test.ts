@@ -69,6 +69,7 @@ describe("mole init + undo", () => {
     expect(fs.existsSync(path.join(dir, "mole_tracing.ts"))).toBe(true);
     const entry = fs.readFileSync(path.join(dir, "src/index.ts"), "utf8");
     expect(entry).toContain("initMoleTracing");
+    expect(entry).toContain('from "../mole_tracing.js"');
 
     undoInstrumentation(dir, applied);
     expect(fs.existsSync(path.join(dir, "mole_tracing.ts"))).toBe(false);
