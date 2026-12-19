@@ -122,9 +122,16 @@ html {
 
 .hero-mascot {
   position: absolute;
-  right: -0.4rem;
-  bottom: -1.4rem;
+  right: 0.4rem;
+  bottom: -0.6rem;
+  z-index: 2;
+  pointer-events: none;
   filter: drop-shadow(0 12px 18px rgba(0, 0, 0, 0.35));
+}
+
+.hero-tunnel {
+  /* keep chamber labels clear of the mascot overlay */
+  isolation: isolate;
 }
 
 .section {

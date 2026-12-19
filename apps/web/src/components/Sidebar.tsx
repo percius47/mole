@@ -1,10 +1,11 @@
+import { MoleIcon } from "@mole/design-system";
 import type { ViewId } from "../types";
 
 const NAV: Array<{ id: ViewId; label: string; hint: string }> = [
   { id: "traces", label: "Traces", hint: "01" },
   { id: "sessions", label: "Sessions", hint: "02" },
   { id: "analytics", label: "Analytics", hint: "03" },
-  { id: "agent", label: "Mole Agent & Triggers", hint: "04" },
+  { id: "agent", label: "MCP & Triggers", hint: "04" },
   { id: "costs", label: "Cost Models", hint: "05" },
 ];
 
@@ -19,7 +20,7 @@ export function Sidebar(props: {
     <aside className={`sidebar ${props.collapsed ? "collapsed" : ""}`}>
       <div className="brand">
         <div className="brand-mark" aria-hidden>
-          M
+          <MoleIcon size={36} title="" />
         </div>
         {!props.collapsed && (
           <div>

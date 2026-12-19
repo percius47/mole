@@ -34,6 +34,7 @@ cli
     const server = await startMoleServer(config);
     console.log(`Mole digging at ${server.url}`);
     console.log(`  OTLP ingest: POST ${server.url}/v1/traces`);
+    console.log(`  MCP:         POST ${server.url}/mcp  (or: mole mcp)`);
     console.log(`  Dashboard:   ${server.url}`);
     console.log(`  DB:          ${config.dbPath}`);
     if (config.apiKey) console.log(`  Auth:        MOLE_API_KEY required`);
@@ -57,9 +58,15 @@ cli
   .command("init [path]", "Propose (or apply) Mole tracing bootstrap")
   .option("--apply", "Apply the patch after preview")
   .option("--force", "Allow overwriting dirty git files")
-  .action((repoPath = ".", opts: { apply?: boolean; force?: boolean }) => {
-    const preview = previewInstrumentation(repoPath);
+  .option("--mode <mode>", "Tracing mode: auto | selective", { default: "auto" })
+  .action((
+    repoPath = ".",
+    opts: { apply?: boolean; force?: boolean; mode?: string }
+  ) => {
+    const mode = opts.mode === "selective" ? "selective" : "auto";
+    const preview = previewInstrumentation(repoPath, { mode });
     console.log(`Scanned ${preview.profile.scannedFiles} files`);
+    console.log(`Mode: ${mode}`);
     console.log(
       `SDKs: ${preview.profile.sdks.map((s) => `${s.name}(${s.ecosystem})`).join(", ") || "(none)"}`
     );
@@ -76,7 +83,7 @@ cli
       console.log("\nDry-run only. Re-run with --apply to write files.");
       return;
     }
-    const applied = applyInstrumentation(repoPath, { force: opts.force });
+    const applied = applyInstrumentation(repoPath, { force: opts.force, mode });
     const dbPath = path.join(process.cwd(), ".mole", "agent.db");
     const db = new MoleDb(dbPath);
     db.saveRepoScan({
@@ -156,6 +163,27 @@ cli
       console.error("Is Mole running? Try: mole start --no-open");
       process.exitCode = 1;
     }
+  });
+
+cli
+  .command("mcp", "Start Mole MCP server over stdio (JSON-RPC 2.0)")
+  .option("--db <path>", "SQLite database path")
+  .action(async (opts: { db?: string }) => {
+    const { runMcpStdio } = await import("../mcp/stdio.js");
+    const dbPath = opts.db ?? path.join(process.cwd(), ".mole", "traces.db");
+    const db = new MoleDb(dbPath);
+    const onExit = () => {
+      try {
+        db.close();
+      } catch {
+        /* ignore */
+      }
+      process.exit(0);
+    };
+    process.once("SIGINT", onExit);
+    process.once("SIGTERM", onExit);
+    await runMcpStdio(db);
+    db.close();
   });
 
 cli

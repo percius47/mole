@@ -93,17 +93,17 @@ export function TunnelCrossSection({
         opacity="0.85"
       />
 
-      {/* side tunnels */}
-      <path d="M322 190 H470 Q500 190 500 214 V236" fill="none" stroke="#140f0d" strokeWidth="28" strokeLinecap="round" />
-      <path d="M318 262 H168 Q140 262 140 286 V308" fill="none" stroke="#140f0d" strokeWidth="28" strokeLinecap="round" />
-      <path d="M328 334 H500" fill="none" stroke="#140f0d" strokeWidth="28" strokeLinecap="round" />
+      {/* side tunnels — chambers sit clear of left layer pills */}
+      <path d="M322 190 H500 Q528 190 528 214 V236" fill="none" stroke="#140f0d" strokeWidth="28" strokeLinecap="round" />
+      <path d="M318 262 H210 Q182 262 182 286 V308" fill="none" stroke="#140f0d" strokeWidth="28" strokeLinecap="round" />
+      <path d="M328 334 H520" fill="none" stroke="#140f0d" strokeWidth="28" strokeLinecap="round" />
 
-      {/* chambers */}
-      <Chamber x={470} y={214} label="LLM" active={activeLayer === "otlp" || activeLayer === "waterfall"} />
-      <Chamber x={140} y={286} label="TOOL" active={activeLayer === "waterfall"} />
-      <Chamber x={500} y={334} label="AGENT" active={activeLayer === "insights"} />
+      {/* chambers — right-biased so TOOL never overlaps Live Trace Waterfall pill */}
+      <Chamber x={528} y={214} label="LLM" active={activeLayer === "otlp" || activeLayer === "waterfall"} />
+      <Chamber x={182} y={300} label="TOOL" active={activeLayer === "waterfall"} />
+      <Chamber x={520} y={334} label="AGENT" active={activeLayer === "insights"} />
 
-      {/* layer hit targets */}
+      {/* layer hit targets — left column, fixed width so labels stay clear of tunnels */}
       {TUNNEL_LAYERS.map((layer) => {
         const y = LAYER_Y[layer.id];
         const active = layer.id === activeLayer;
@@ -113,8 +113,8 @@ export function TunnelCrossSection({
             onClick={onSelect ? () => onSelect(layer.id) : undefined}
             style={{ cursor: onSelect ? "pointer" : "default" } as CSSProperties}
           >
-            <rect x="16" y={y - 22} width="168" height="36" rx="10" fill={active ? "#342a24" : "transparent"} stroke={active ? "#e89b3c" : "rgba(246,239,228,0.12)"} />
-            <text x="28" y={y + 2} fill={active ? "#f5b74c" : "#efe4d2"} fontFamily="Plus Jakarta Sans, sans-serif" fontSize="13" fontWeight="600">
+            <rect x="12" y={y - 20} width="148" height="34" rx="10" fill={active ? "#342a24" : "rgba(20,15,13,0.55)"} stroke={active ? "#e89b3c" : "rgba(246,239,228,0.12)"} />
+            <text x="24" y={y + 2} fill={active ? "#f5b74c" : "#efe4d2"} fontFamily="Plus Jakarta Sans, sans-serif" fontSize="12" fontWeight="600">
               {layer.label}
             </text>
           </g>

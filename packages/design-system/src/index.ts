@@ -1,5 +1,9 @@
 export { MoleMascot } from "./MoleMascot.js";
 export type { MoleMascotProps } from "./MoleMascot.js";
+export { MoleCharacter } from "./MoleCharacter.js";
+export type { MoleCharacterProps, MoleCharacterState } from "./MoleCharacter.js";
+export { MoleIcon } from "./MoleIcon.js";
+export type { MoleIconProps } from "./MoleIcon.js";
 export { TunnelCrossSection, TUNNEL_LAYERS } from "./TunnelCrossSection.js";
 export type {
   TunnelCrossSectionProps,

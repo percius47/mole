@@ -1,3 +1,5 @@
+import { MoleCharacter } from "@mole/design-system";
+
 export function EmptyState(props: {
   title: string;
   body: string;
@@ -7,6 +9,7 @@ export function EmptyState(props: {
 }) {
   return (
     <div className="empty">
+      <MoleCharacter state={props.busy ? "digging" : "idle"} size={140} />
       <div className="empty-kicker">nothing in this layer</div>
       <h2>{props.title}</h2>
       <p>{props.body}</p>

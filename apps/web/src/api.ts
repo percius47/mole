@@ -156,16 +156,16 @@ export const api = {
       body: JSON.stringify({ repoPath }),
     }),
 
-  propose: (repoPath: string) =>
+  propose: (repoPath: string, mode: "auto" | "selective" = "auto") =>
     request<import("./types").PatchPreview>("/api/agent/propose", {
       method: "POST",
-      body: JSON.stringify({ repoPath }),
+      body: JSON.stringify({ repoPath, mode }),
     }),
 
-  apply: (repoPath: string, force = false) =>
+  apply: (repoPath: string, force = false, mode: "auto" | "selective" = "auto") =>
     request("/api/agent/apply", {
       method: "POST",
-      body: JSON.stringify({ repoPath, force }),
+      body: JSON.stringify({ repoPath, force, mode }),
     }),
 
   undo: (repoPath: string) =>

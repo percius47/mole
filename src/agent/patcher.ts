@@ -1,16 +1,19 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execSync } from "node:child_process";
-import type { ProposedPatch } from "./templates.js";
+import type { MoleInitMode, ProposedPatch } from "./templates.js";
 import { proposeInstrumentation, renderUnifiedDiff } from "./templates.js";
 import { scanRepo } from "./scanner.js";
 import type { RepoProfile } from "../shared/types.js";
+
+export type { MoleInitMode };
 
 export interface PatchPreview {
   profile: RepoProfile;
   patch: ProposedPatch;
   unifiedDiff: string;
   dirtyFiles: string[];
+  mode: MoleInitMode;
 }
 
 export interface AppliedPatch {
@@ -50,9 +53,13 @@ function readExisting(repoPath: string, rel: string): string | null {
   return fs.readFileSync(full, "utf8");
 }
 
-export function previewInstrumentation(repoPath: string): PatchPreview {
+export function previewInstrumentation(
+  repoPath: string,
+  opts: { mode?: MoleInitMode } = {}
+): PatchPreview {
+  const mode: MoleInitMode = opts.mode === "selective" ? "selective" : "auto";
   const profile = scanRepo(repoPath);
-  const patch = proposeInstrumentation(profile);
+  const patch = proposeInstrumentation(profile, { mode });
   const existing = new Map<string, string>();
   for (const f of patch.files) {
     const cur = readExisting(profile.repoPath, f.path);
@@ -63,14 +70,14 @@ export function previewInstrumentation(repoPath: string): PatchPreview {
     profile.repoPath,
     patch.files.map((f) => f.path)
   );
-  return { profile, patch, unifiedDiff, dirtyFiles };
+  return { profile, patch, unifiedDiff, dirtyFiles, mode };
 }
 
 export function applyInstrumentation(
   repoPath: string,
-  opts: { force?: boolean } = {}
+  opts: { force?: boolean; mode?: MoleInitMode } = {}
 ): AppliedPatch {
-  const preview = previewInstrumentation(repoPath);
+  const preview = previewInstrumentation(repoPath, { mode: opts.mode });
   if (preview.dirtyFiles.length && !opts.force) {
     throw new Error(
       `Refusing to clobber dirty git files: ${preview.dirtyFiles.join(", ")}. Re-run with --force or commit/stash first.`

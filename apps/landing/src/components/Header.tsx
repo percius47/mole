@@ -1,4 +1,4 @@
-import { Button, MoleMascot } from "@mole/design-system";
+import { Button, MoleIcon } from "@mole/design-system";
 import { GITHUB_URL } from "../copy";
 
 export function Header() {
@@ -6,7 +6,7 @@ export function Header() {
     <header className="site-header">
       <div className="mole-wrap site-header-inner">
         <a className="brand" href="#top">
-          <MoleMascot size={36} glowing={false} title="Mole logo" />
+          <MoleIcon size={36} title="Mole logo" />
           <span>Mole</span>
         </a>
         <nav className="site-nav" aria-label="Primary">

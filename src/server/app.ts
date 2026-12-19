@@ -89,7 +89,7 @@ export async function startMoleServer(config: ServerConfig): Promise<MoleServer>
     ) {
       return next();
     }
-    if (p.startsWith("/api/") || p.startsWith("/v1/")) {
+    if (p.startsWith("/api/") || p.startsWith("/v1/") || p === "/mcp" || p.startsWith("/mcp/")) {
       const key = extractApiKey(c);
       if (key !== config.apiKey) {
         return c.json({ error: "unauthorized" }, 401);
@@ -123,6 +123,40 @@ export async function startMoleServer(config: ServerConfig): Promise<MoleServer>
   });
 
   app.post("/v1/traces", createIngestHandler(db, bus));
+
+  // MCP JSON-RPC endpoint (Claude Code / Cursor / Codex compatible)
+  app.post("/mcp", async (c) => {
+    const { handleMcpBody } = await import("../mcp/protocol.js");
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json(
+        { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } },
+        400
+      );
+    }
+    const result = await handleMcpBody(db, body);
+    return c.json(result);
+  });
+
+  app.get("/mcp", (c) =>
+    c.json({
+      ok: true,
+      protocol: "MCP JSON-RPC 2.0",
+      versions: ["2024-11-05", "2025-03-26"],
+      endpoint: "POST /mcp",
+      stdio: "mole mcp",
+      tools: [
+        "list_traces",
+        "get_trace",
+        "get_errors",
+        "get_trigger_alerts",
+        "get_analytics",
+        "setup_guide",
+      ],
+    })
+  );
 
   app.get("/api/events", (c) => {
     if (config.apiKey) {

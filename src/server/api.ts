@@ -233,8 +233,9 @@ export function createApiRoutes(db: MoleDb, bus: EventBus): Hono {
   });
 
   api.post("/agent/propose", async (c) => {
-    const body = await c.req.json<{ repoPath: string }>();
-    const preview = previewInstrumentation(body.repoPath);
+    const body = await c.req.json<{ repoPath: string; mode?: "auto" | "selective" }>();
+    const mode = body.mode === "selective" ? "selective" : "auto";
+    const preview = previewInstrumentation(body.repoPath, { mode });
     db.saveRepoScan({
       repoPath: preview.profile.repoPath,
       detected: preview.profile,
@@ -243,15 +244,23 @@ export function createApiRoutes(db: MoleDb, bus: EventBus): Hono {
         unifiedDiff: preview.unifiedDiff,
         patch: preview.patch,
         dirtyFiles: preview.dirtyFiles,
+        mode: preview.mode,
       },
     });
     return c.json(preview);
   });
 
   api.post("/agent/apply", async (c) => {
-    const body = await c.req.json<{ repoPath: string; force?: boolean }>();
+    const body = await c.req.json<{
+      repoPath: string;
+      force?: boolean;
+      mode?: "auto" | "selective";
+    }>();
     try {
-      const applied = applyInstrumentation(body.repoPath, { force: body.force });
+      const applied = applyInstrumentation(body.repoPath, {
+        force: body.force,
+        mode: body.mode === "selective" ? "selective" : "auto",
+      });
       db.saveRepoScan({
         repoPath: applied.repoPath,
         detected: applied.profile,
@@ -310,7 +319,11 @@ export function createIngestHandler(db: MoleDb, bus: EventBus) {
       const contentType = c.req.header("content-type");
       const buf = await c.req.arrayBuffer();
       const payload = await parseOtlpBody(contentType, buf);
-      const spans = normalizeOtlpExport(payload, db.getCostModels());
+      const { filterSpansForIngest } = await import("../shared/span-filters.js");
+      const spans = filterSpansForIngest(
+        normalizeOtlpExport(payload, db.getCostModels())
+      );
+      if (!spans.length) return c.json({});
       const result = db.ingestSpans(spans);
       await evaluateTriggersForSpans(db, spans, bus);
       for (const traceId of result.traceIds) {

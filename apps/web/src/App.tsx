@@ -5,6 +5,7 @@ import { AgentGraph } from "./components/AgentGraph";
 import { EmptyState } from "./components/EmptyState";
 import { EnvPills } from "./components/EnvPills";
 import { KindPills } from "./components/KindPills";
+import { McpHub } from "./components/McpHub";
 import { SearchModal } from "./components/SearchModal";
 import { Sidebar } from "./components/Sidebar";
 import { SpanInspector } from "./components/SpanInspector";
@@ -51,9 +52,11 @@ export function App() {
   const [triggers, setTriggers] = useState<TriggerRow[]>([]);
   const [insights, setInsights] = useState<InsightRow[]>([]);
   const [repoPath, setRepoPath] = useState(".");
+  const [initMode, setInitMode] = useState<"auto" | "selective">("auto");
   const [scanResult, setScanResult] = useState<RepoProfile | null>(null);
   const [diff, setDiff] = useState<string>("");
   const [agentMsg, setAgentMsg] = useState<string | null>(null);
+  const [mcpPose, setMcpPose] = useState<"idle" | "digging" | "scanning" | "found">("idle");
 
   const refreshTraces = useCallback(async () => {
     const res = await api.listTraces({
@@ -118,6 +121,7 @@ export function App() {
     if (event === "trigger.fired") {
       const d = data as { triggerName?: string };
       setToast(`Trigger fired: ${d.triggerName ?? "rule"}`);
+      setMcpPose("found");
       void refreshView();
     }
   });
@@ -143,13 +147,16 @@ export function App() {
 
   const emitTest = async () => {
     setBusyTest(true);
+    setMcpPose("digging");
     try {
       const res = await api.testTrace(environment === "all" ? undefined : environment);
       setToast(`Emitted ${res.spanCount} spans (${res.environments.join(", ")})`);
+      setMcpPose("found");
       go("#/traces");
       await refreshView();
     } catch (err) {
       setToast(err instanceof Error ? err.message : String(err));
+      setMcpPose("idle");
     } finally {
       setBusyTest(false);
     }
@@ -177,7 +184,7 @@ export function App() {
             {route.view === "traces" && (route.traceId ? "Trace detail" : "Traces")}
             {route.view === "sessions" && "Sessions"}
             {route.view === "analytics" && "Analytics"}
-            {route.view === "agent" && "Mole Agent & Triggers"}
+            {route.view === "agent" && "MCP & Triggers"}
             {route.view === "costs" && "Cost models"}
           </h1>
           <EnvPills value={environment} onChange={setEnvironment} />
@@ -239,7 +246,7 @@ export function App() {
                 </div>
               </div>
               <div className="trace-detail-grid">
-                <div className="card">
+                <div className="card waterfall-card">
                   <h3>Span waterfall</h3>
                   <Waterfall
                     tree={tree}
@@ -369,128 +376,84 @@ export function App() {
           )}
 
           {route.view === "agent" && (
-            <div className="panel-grid two">
-              <div className="card">
-                <h3>Repo setup</h3>
-                <div className="form-row">
-                  <input value={repoPath} onChange={(e) => setRepoPath(e.target.value)} />
-                  <button
-                    className="btn"
-                    onClick={async () => {
-                      try {
-                        setScanResult(await api.scan(repoPath));
-                        setAgentMsg("Scan complete");
-                      } catch (err) {
-                        setAgentMsg(String(err));
-                      }
-                    }}
-                  >
-                    Scan
-                  </button>
-                  <button
-                    className="btn"
-                    onClick={async () => {
-                      try {
-                        const p = await api.propose(repoPath);
-                        setDiff(p.unifiedDiff);
-                        setScanResult(p.profile);
-                        setAgentMsg(
-                          p.dirtyFiles.length
-                            ? `Dirty files: ${p.dirtyFiles.join(", ")}`
-                            : "Diff ready"
-                        );
-                      } catch (err) {
-                        setAgentMsg(String(err));
-                      }
-                    }}
-                  >
-                    Propose
-                  </button>
-                  <button
-                    className="btn primary"
-                    onClick={async () => {
-                      try {
-                        await api.apply(repoPath);
-                        setAgentMsg("Applied. Use Undo to revert.");
-                      } catch (err) {
-                        setAgentMsg(String(err));
-                      }
-                    }}
-                  >
-                    Apply
-                  </button>
-                  <button
-                    className="btn"
-                    onClick={async () => {
-                      try {
-                        await api.undo(repoPath);
-                        setAgentMsg("Reverted");
-                      } catch (err) {
-                        setAgentMsg(String(err));
-                      }
-                    }}
-                  >
-                    Undo
-                  </button>
-                  <button className="btn" disabled={busyTest} onClick={emitTest}>
-                    Test trace
-                  </button>
-                </div>
-                {agentMsg && <p className="muted">{agentMsg}</p>}
-                {scanResult && (
-                  <div className="list-item">
-                    <div>
-                      SDKs:{" "}
-                      {scanResult.sdks.map((s) => `${s.name}(${s.ecosystem})`).join(", ") || "none"}
-                    </div>
-                    <div className="muted">
-                      {scanResult.scannedFiles} files · {scanResult.callSites.length} call sites
-                    </div>
-                  </div>
-                )}
-                {diff && <pre className="pre-block">{diff}</pre>}
-              </div>
-              <div className="card">
-                <h3>Triggers</h3>
-                {triggers.map((t) => (
-                  <div key={t.id} className="list-item">
-                    <header>
-                      <strong>{t.name}</strong>
-                      <span className="badge">{t.action_type}</span>
-                    </header>
-                    <div className="muted mono">{t.match_json}</div>
-                    <div className="form-row">
-                      <button
-                        className="ghost-btn"
-                        onClick={() =>
-                          api
-                            .patchTrigger(t.id, { enabled: !t.enabled })
-                            .then(() => refreshView())
-                        }
-                      >
-                        {t.enabled ? "Disable" : "Enable"}
-                      </button>
-                      <button
-                        className="ghost-btn"
-                        onClick={() => api.runTrigger(t.id).then(() => refreshView())}
-                      >
-                        Run
-                      </button>
-                    </div>
-                  </div>
-                ))}
-                <h3 style={{ marginTop: "1rem" }}>Underground insights</h3>
-                {insights.map((i) => (
-                  <div key={i.id} className="list-item">
-                    <header>
-                      <strong>{i.title}</strong>
-                      <span className={`badge ${i.severity}`}>{i.severity}</span>
-                    </header>
-                    <div className="muted">{i.body}</div>
-                  </div>
-                ))}
-              </div>
-            </div>
+            <McpHub
+              repoPath={repoPath}
+              onRepoPath={setRepoPath}
+              initMode={initMode}
+              onInitMode={setInitMode}
+              scanResult={scanResult}
+              diff={diff}
+              agentMsg={agentMsg}
+              busyTest={busyTest}
+              triggers={triggers}
+              insights={insights}
+              characterState={mcpPose}
+              onScan={async () => {
+                setMcpPose("digging");
+                try {
+                  setScanResult(await api.scan(repoPath));
+                  setAgentMsg("Scan complete");
+                  setMcpPose("found");
+                } catch (err) {
+                  setAgentMsg(String(err));
+                  setMcpPose("idle");
+                }
+              }}
+              onPropose={async () => {
+                setMcpPose("digging");
+                try {
+                  const p = await api.propose(repoPath, initMode);
+                  setDiff(p.unifiedDiff);
+                  setScanResult(p.profile);
+                  setAgentMsg(
+                    p.dirtyFiles.length
+                      ? `Dirty files: ${p.dirtyFiles.join(", ")}`
+                      : `Diff ready (${initMode})`
+                  );
+                  setMcpPose("scanning");
+                } catch (err) {
+                  setAgentMsg(String(err));
+                  setMcpPose("idle");
+                }
+              }}
+              onApply={async () => {
+                try {
+                  await api.apply(repoPath, false, initMode);
+                  setAgentMsg(`Applied (${initMode}). Use Undo to revert.`);
+                  setMcpPose("found");
+                } catch (err) {
+                  setAgentMsg(String(err));
+                }
+              }}
+              onUndo={async () => {
+                try {
+                  await api.undo(repoPath);
+                  setAgentMsg("Reverted");
+                  setMcpPose("idle");
+                } catch (err) {
+                  setAgentMsg(String(err));
+                }
+              }}
+              onTestTrace={() => void emitTest()}
+              onToggleTrigger={(id, enabled) => {
+                void api.patchTrigger(id, { enabled }).then(() => refreshView());
+              }}
+              onRunTrigger={(id) => {
+                setMcpPose("scanning");
+                void api.runTrigger(id).then(() => {
+                  setMcpPose("found");
+                  void refreshView();
+                });
+              }}
+              onPatchWebhook={(id, url) => {
+                void api
+                  .patchTrigger(id, {
+                    actionType: url ? "webhook" : "notify_ui",
+                    actionConfig: url ? { url } : {},
+                  })
+                  .then(() => refreshView());
+              }}
+            />
           )}
 
           {route.view === "costs" && (

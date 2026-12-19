@@ -1,14 +1,14 @@
 export const GITHUB_URL = "https://github.com/percius47/mole";
 
 export const HERO = {
-  eyebrow: "MIT Open-Source · Local-First & AWS Self-Hosted",
+  eyebrow: "MCP-Native AI Agent Tracer · MIT Open Source",
   h1: "Follow your AI agents underground.",
   subhead:
-    "Mole is a clean-room, MIT-licensed OpenTelemetry tracer and dashboard for LLM agents. Start it on your laptop in one command, or self-host it on your own AWS across prod, staging, and dev. A lightweight underground agent scans your repo, wires up tracing in one line, and catches slow spans, errors, and token spikes.",
+    "Mole is an open-source OTLP tracer with mole init (auto or selective), zero-LLM deterministic triggers, and a built-in MCP server so Claude Code, Cursor, and OpenAI/Codex can query traces directly—no LLM cost inside Mole.",
   primaryCta: "mole start",
   cloneHint:
-    "From a GitHub clone: npm install && npx tsx src/cli/index.ts start. After install, mole start. If the package is published: npx mole start.",
-  micro: "Standard OTLP on 127.0.0.1:4318 · SQLite storage · MIT license · Zero cloud account required",
+    "From a GitHub clone: npm install && npx tsx src/cli/index.ts start. After install, mole start. Connect agents with mole mcp or POST /mcp.",
+  micro: "OTLP · SQLite · MCP tools · Zero-LLM triggers · MIT · No cloud account required",
 };
 
 export const WHY = {
@@ -53,7 +53,11 @@ export const FEATURES = [
       },
       {
         label: "Non-destructive 1-line bootstrap",
-        body: "mole init generates a standalone bootstrap file (mole_tracing.py or mole_tracing.ts) and a 1-line entrypoint import—previewed as a unified diff by default. Dirty-file checks come standard, no silent npm/pip installs ever happen behind your back, and mole undo reverts the patch in one command.",
+        body: "mole init --mode auto|selective generates mole_tracing.py / mole_tracing.ts with withMoleTrace / @mole.trace helpers plus MOLE_INCLUDE_* / MOLE_EXCLUDE_* / MOLE_SAMPLE_RATE filters. Preview as a unified diff, then mole undo to revert cleanly—no silent npm/pip installs.",
+      },
+      {
+        label: "Built-in MCP server",
+        body: "mole mcp (stdio) and POST /mcp expose list_traces, get_trace, get_errors, get_trigger_alerts, get_analytics, and setup_guide so Claude Code, Cursor, and OpenAI/Codex can query Mole with zero LLM cost inside Mole.",
       },
       {
         label: "Deterministic triggers",
@@ -132,21 +136,21 @@ export const PRICING = {
   eyebrow: "Pricing",
   title: "Dig free. Cloud when you are ready.",
   subhead:
-    "Self-host Mole under MIT, or join Mole Cloud for managed hosting and a managed underground agent.",
+    "Self-host Mole under MIT forever, or join Mole Cloud early access for managed hosting.",
   tiers: [
     {
       id: "oss",
       name: "Open Source",
-      kicker: "MIT · Free",
-      price: "Free",
-      priceNote: "forever",
+      kicker: "MIT — Free forever",
+      price: "Free forever",
+      priceNote: "MIT license",
       blurb:
-        "Self-host locally or on your own AWS. Bring your own LLM API key (BYOK) when you want the Mole underground agent to use an LLM.",
+        "Self-host locally or on your own AWS. Built-in MCP server, selective mole init, and zero-LLM triggers included—no API key required for core tracing.",
       features: [
         "Full OTLP tracer + local dashboard",
-        "mole scan / init / undo + deterministic triggers",
+        "MCP stdio + HTTP for Claude, Cursor, Codex",
+        "mole init auto/selective + deterministic triggers",
         "Docker + CloudFormation/EC2 self-hosting kit",
-        "BYOK for optional LLM diagnosis & proposals",
       ],
       cta: "View on GitHub",
       featured: false,
@@ -154,16 +158,16 @@ export const PRICING = {
     {
       id: "cloud",
       name: "Mole Cloud",
-      kicker: "Managed · Early access",
-      price: "Starting at $10/mo",
-      priceNote: "credits included",
+      kicker: "Early Access — Managed hosting",
+      price: "Join waitlist",
+      priceNote: "managed hosting",
       blurb:
-        "Managed hosting plus a managed Mole agent with included monthly credits, then pay-as-you-go credit top-ups as you dig deeper.",
+        "Managed Mole hosting across prod, staging, and dev. Join the early-access waitlist—pricing announced after we run real demo traces.",
       features: [
         "Hosted Mole for prod, staging, and dev",
-        "Managed underground agent (no DIY ops)",
-        "Monthly credits included",
-        "Pay-as-you-go credit top-ups after usage",
+        "Managed MCP endpoint for your agents",
+        "Zero-ops upgrades & retention controls",
+        "Early-access waitlist (no checkout yet)",
       ],
       cta: "Join early access",
       featured: true,
@@ -182,11 +186,11 @@ export const FAQS = [
   },
   {
     q: "Do I need an LLM API key to use Mole?",
-    a: "Trace ingest, SQLite storage, the web dashboard, repo scanning, template-based setup, and deterministic triggers run without an LLM. On the open-source tier, bring your own LLM API key (BYOK) only if you want optional LLM-backed diagnosis or proposals. Mole Cloud includes a managed Mole agent with monthly credits instead of requiring you to wire keys yourself.",
+    a: "No. Trace ingest, SQLite storage, the dashboard, mole scan/init, deterministic triggers, and the built-in MCP server (mole mcp / POST /mcp) run with zero LLM cost inside Mole. Coding agents query Mole over MCP; Mole itself never calls an LLM to answer those tools.",
   },
   {
     q: "What is the difference between Open Source and Mole Cloud?",
-    a: "Open Source (MIT, Free) is self-hosted—locally or on your AWS—with BYOK for any LLM-powered agent features. Mole Cloud starts at $10/mo for managed hosting and a managed Mole agent with included monthly credits, plus pay-as-you-go top-ups after that. Early access is waitlist-only; there is no fake checkout on the site.",
+    a: "Open Source (MIT — Free forever) is self-hosted locally or on your AWS. Mole Cloud is early-access managed hosting—join the waitlist. Dollar pricing is hidden until we publish real demo-trace-backed plans; there is no fake checkout on the site.",
   },
   {
     q: "Which OTLP formats and SDKs work out of the box?",

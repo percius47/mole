@@ -31,10 +31,10 @@ export function Waterfall(props: {
             onClick={() => props.onSelect(s.span_id)}
             style={{ paddingLeft: 8 + node.depth * 14 }}
           >
-            <div className="wf-label">
+            <div className="wf-label" title={s.name}>
               <span className={`kind-dot kind-${s.span_kind}`} />
               <span className="wf-name">{s.name}</span>
-              <span className="muted mono">{s.span_kind}</span>
+              <span className="muted mono wf-kind">{s.span_kind}</span>
             </div>
             <div className="wf-track">
               <div

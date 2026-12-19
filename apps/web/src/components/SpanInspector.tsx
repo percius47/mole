@@ -121,9 +121,16 @@ export function SpanInspector(props: { span: SpanRow | null }) {
           </ul>
         </div>
       )}
-      <div className="tabs">
+      <div className="tabs burrow-tabs" role="tablist">
         {TABS.map((t) => (
-          <button key={t.id} className={tab === t.id ? "active" : ""} onClick={() => setTab(t.id)}>
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={tab === t.id}
+            className={`burrow-pill${tab === t.id ? " active" : ""}`}
+            onClick={() => setTab(t.id)}
+          >
             {t.label}
           </button>
         ))}
