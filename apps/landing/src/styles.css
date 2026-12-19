@@ -1,9 +1,18 @@
+html {
+  scroll-padding-top: 5.5rem;
+}
+
+.section,
+.hero {
+  scroll-margin-top: 5.5rem;
+}
+
 .site-header {
   position: sticky;
   top: 0;
   z-index: 20;
   backdrop-filter: none;
-  background: rgba(28, 22, 19, 0.94);
+  background: rgba(28, 22, 19, 0.96);
   border-bottom: 1px solid var(--mole-line);
 }
 
@@ -32,21 +41,23 @@
 }
 
 .site-nav a {
-  color: var(--mole-sandstone);
+  color: var(--mole-parchment);
   text-decoration: none;
   font-size: 0.92rem;
+  opacity: 0.82;
 }
 
 .site-nav a:hover {
   color: var(--mole-lantern);
+  opacity: 1;
 }
 
 .hero {
-  padding: 4.5rem 0 3.5rem;
+  padding: 3.2rem 0 2.4rem;
   background:
     radial-gradient(circle at 80% 10%, rgba(245, 183, 76, 0.12), transparent 28%),
     linear-gradient(180deg, #241c18, var(--mole-soil));
-  overflow: hidden;
+  overflow: visible;
 }
 
 .hero-grid {
@@ -57,8 +68,12 @@
 }
 
 .hero h1 {
-  font-size: clamp(2.6rem, 6vw, 4.6rem);
-  margin: 0.7rem 0 1rem;
+  font-size: clamp(2.4rem, 5.4vw, 4.1rem);
+  line-height: 1.08;
+  padding-top: 0.08em;
+  margin: 0.55rem 0 0.9rem;
+  color: var(--mole-parchment);
+  overflow: visible;
 }
 
 .hero-sub,
@@ -188,6 +203,15 @@
   border-color: var(--mole-amber);
   background: #3d2f27;
   color: var(--mole-parchment);
+  box-shadow: inset 0 0 0 1px rgba(232, 155, 60, 0.25);
+}
+
+.dig-layers button.is-active span {
+  color: var(--mole-lantern);
+}
+
+.dig-panel h3 {
+  color: var(--mole-lantern);
 }
 
 .dig-progress {
@@ -215,7 +239,8 @@
 .qs-panel,
 .scan-sim,
 .faq-item {
-  padding: 1.2rem;
+  padding: 1.35rem 1.3rem;
+  min-height: 100%;
 }
 
 .feature-card h3,
@@ -223,7 +248,8 @@
 .scan-sim h3,
 .dig-panel h3 {
   font-size: 1.25rem;
-  margin-bottom: 0.45rem;
+  margin-bottom: 0.55rem;
+  line-height: 1.3;
 }
 
 .feature-kicker {
@@ -235,7 +261,8 @@
   margin: 0;
   padding-left: 1.1rem;
   display: grid;
-  gap: 0.7rem;
+  gap: 0.95rem;
+  line-height: 1.55;
 }
 
 .sample-meta {
@@ -352,6 +379,7 @@
   color: var(--mole-sandstone);
   font-size: 0.82rem;
   line-height: 1.55;
+  max-height: 22rem;
 }
 
 .err-text {
@@ -377,6 +405,84 @@
 .qs-panel {
   display: grid;
   gap: 0.9rem;
+}
+
+.section-pricing {
+  background:
+    radial-gradient(circle at 20% 0%, rgba(232, 155, 60, 0.08), transparent 40%),
+    var(--mole-loam);
+}
+
+.pricing-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.1rem;
+  margin-top: 1.6rem;
+}
+
+.pricing-card {
+  padding: 1.5rem 1.4rem;
+  display: grid;
+  gap: 0.75rem;
+  align-content: start;
+}
+
+.pricing-card.is-featured {
+  border-color: rgba(232, 155, 60, 0.55);
+  box-shadow: 0 0 0 1px rgba(232, 155, 60, 0.18), var(--mole-shadow);
+  background: linear-gradient(180deg, #3a2d24, var(--mole-loam));
+}
+
+.pricing-kicker {
+  margin: 0;
+  color: var(--mole-lantern);
+  font-family: var(--mole-font-mono);
+  font-size: 0.75rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.pricing-card h3 {
+  margin: 0;
+  font-size: 1.55rem;
+}
+
+.pricing-price {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.45rem;
+  margin: 0;
+  font-family: var(--mole-font-display);
+  font-size: 1.85rem;
+  color: var(--mole-parchment);
+}
+
+.pricing-price small {
+  font-family: var(--mole-font-sans);
+  font-size: 0.85rem;
+  color: var(--mole-muted);
+  font-weight: 500;
+}
+
+.pricing-blurb {
+  margin: 0;
+  color: var(--mole-muted);
+  line-height: 1.55;
+}
+
+.pricing-card ul {
+  margin: 0.2rem 0 0.4rem;
+  padding-left: 1.1rem;
+  display: grid;
+  gap: 0.55rem;
+  color: var(--mole-sandstone);
+  line-height: 1.45;
+}
+
+.pricing-card .mole-btn {
+  justify-self: start;
+  margin-top: 0.35rem;
 }
 
 .faq-list {
@@ -414,7 +520,8 @@
   .why-layout,
   .dig-grid,
   .sample-grid,
-  .feature-grid {
+  .feature-grid,
+  .pricing-grid {
     grid-template-columns: 1fr;
   }
 

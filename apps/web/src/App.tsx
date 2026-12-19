@@ -210,10 +210,13 @@ export function App() {
                 onAction={emitTest}
               />
             ) : (
-              <TraceTable
-                items={traces}
-                onOpen={(id) => go(`#/traces/${id}`)}
-              />
+              <>
+                <TracesAnalyticsBar environment={environment} />
+                <TraceTable
+                  items={traces}
+                  onOpen={(id) => go(`#/traces/${id}`)}
+                />
+              </>
             )
           )}
 
@@ -235,7 +238,7 @@ export function App() {
                   </span>
                 </div>
               </div>
-              <div className="split-detail">
+              <div className="trace-detail-grid">
                 <div className="card">
                   <h3>Span waterfall</h3>
                   <Waterfall
@@ -244,14 +247,16 @@ export function App() {
                     selectedId={selectedSpanId}
                     onSelect={setSelectedSpanId}
                   />
-                  <h3 style={{ marginTop: "1.25rem" }}>Agent execution graph</h3>
+                </div>
+                <div className="card">
+                  <h3>Agent execution graph</h3>
                   <AgentGraph
                     spans={detailSpans}
                     selectedId={selectedSpanId}
                     onSelect={setSelectedSpanId}
                   />
                 </div>
-                <div className="card">
+                <div className="card inspector-card">
                   <h3>Span inspector</h3>
                   <SpanInspector span={selectedSpan} />
                 </div>
@@ -528,6 +533,49 @@ export function App() {
           {toast}
         </div>
       )}
+    </div>
+  );
+}
+
+function TracesAnalyticsBar(props: { environment: EnvFilter }) {
+  const [stats, setStats] = useState<AnalyticsSummary | null>(null);
+  useEffect(() => {
+    api
+      .analytics(props.environment === "all" ? undefined : props.environment)
+      .then(setStats)
+      .catch(() => setStats(null));
+  }, [props.environment]);
+  if (!stats) return null;
+  return (
+    <div className="analytics-bar">
+      <div>
+        <div className="stat-label">Traces</div>
+        <div className="stat sm">{stats.totalTraces}</div>
+      </div>
+      <div>
+        <div className="stat-label">p50 / p95</div>
+        <div className="stat sm">
+          {formatMs(stats.p50LatencyMs)} / {formatMs(stats.p95LatencyMs)}
+        </div>
+      </div>
+      <div>
+        <div className="stat-label">Error rate</div>
+        <div className="stat sm">{(stats.errorRate * 100).toFixed(0)}%</div>
+      </div>
+      <div>
+        <div className="stat-label">Tokens</div>
+        <div className="stat sm">{formatTokens(stats.totalTokens)}</div>
+      </div>
+      <div>
+        <div className="stat-label">Est. cost</div>
+        <div className="stat sm">{formatUsd(stats.estimatedCostUsd)}</div>
+      </div>
+      {stats.byEnvironment.slice(0, 3).map((e) => (
+        <div key={e.environment}>
+          <div className="stat-label">{e.environment}</div>
+          <div className="stat sm">{e.count}</div>
+        </div>
+      ))}
     </div>
   );
 }

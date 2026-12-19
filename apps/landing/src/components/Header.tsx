@@ -13,6 +13,7 @@ export function Header() {
           <a href="#dig">Watch Mole dig</a>
           <a href="#sample">Sample trace</a>
           <a href="#quickstart">Quickstart</a>
+          <a href="#pricing">Pricing</a>
           <a href="#faq">FAQ</a>
         </nav>
         <div className="site-header-cta">

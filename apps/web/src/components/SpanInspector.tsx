@@ -6,12 +6,12 @@ import type { AnnotationRow, DiagnoseResult, SpanRow } from "../types";
 
 const TABS = [
   { id: "io", label: "Messages / IO" },
-  { id: "tool", label: "Tool args" },
-  { id: "docs", label: "Retrieved docs" },
-  { id: "metrics", label: "Latency / Tokens / Cost" },
-  { id: "events", label: "Events / Exceptions" },
-  { id: "raw", label: "Raw attributes" },
-  { id: "notes", label: "Annotations" },
+  { id: "tool", label: "Tool" },
+  { id: "docs", label: "Docs" },
+  { id: "metrics", label: "Latency / Cost" },
+  { id: "events", label: "Events" },
+  { id: "raw", label: "Attributes" },
+  { id: "notes", label: "Notes" },
 ] as const;
 
 type TabId = (typeof TABS)[number]["id"];

@@ -152,9 +152,11 @@ function Chamber({
         x={x}
         y={y + 4}
         textAnchor="middle"
-        fill={active ? "#f5b74c" : "#cbbba6"}
+        fill={active ? "#f5b74c" : "#f6efe4"}
         fontFamily="JetBrains Mono, monospace"
-        fontSize="11"
+        fontSize="12"
+        fontWeight="600"
+        opacity={active ? 1 : 0.92}
       >
         {label}
       </text>

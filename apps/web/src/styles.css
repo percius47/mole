@@ -83,14 +83,14 @@ a { color: var(--amber); }
 
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .topbar {
-  display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center;
-  padding: 0.9rem 1.25rem; border-bottom: 1px solid var(--line);
-  background: rgba(28, 22, 19, 0.72); backdrop-filter: blur(8px);
+  display: flex; flex-wrap: wrap; gap: 0.65rem 0.85rem; align-items: center;
+  padding: 0.85rem 1.25rem; border-bottom: 1px solid var(--line);
+  background: rgba(28, 22, 19, 0.88); backdrop-filter: blur(8px);
   position: sticky; top: 0; z-index: 5;
 }
 .topbar h1 {
   font-family: var(--font-display); font-size: 1.35rem; margin: 0;
-  margin-right: auto;
+  margin-right: auto; min-width: 8rem;
 }
 .content { padding: 1.25rem; flex: 1; }
 
@@ -109,8 +109,8 @@ a { color: var(--amber); }
 .env-prod, .env-chip.env-prod { color: var(--terracotta); }
 .env-staging, .env-chip.env-staging { color: var(--lantern); }
 .env-dev, .env-chip.env-dev { color: var(--moss); }
-.status.ok { color: var(--moss); }
-.status.error { color: var(--rust); }
+.status.ok { color: var(--moss); background: rgba(79,154,106,0.12); }
+.status.error { color: #ff8f8f; background: rgba(217,78,78,0.16); }
 
 .btn {
   border: 1px solid var(--line); background: var(--clay); border-radius: 10px;
@@ -151,7 +151,18 @@ a { color: var(--amber); }
 .stat {
   font-family: var(--font-display); font-size: 1.6rem; margin: 0.2rem 0;
 }
-.stat-label { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; }
+.stat.sm { font-size: 1.15rem; }
+.stat-label { color: var(--muted); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em; }
+.analytics-bar {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(52,42,36,0.85), rgba(39,31,27,0.9));
+}
 
 .waterfall { display: flex; flex-direction: column; gap: 0.35rem; }
 .waterfall-scale { display: flex; justify-content: space-between; color: var(--muted); font-family: var(--font-mono); font-size: 0.75rem; }
@@ -179,9 +190,38 @@ a { color: var(--amber); }
 .kind-dot.kind-internal { background: var(--muted); }
 
 .graph-wrap { overflow: auto; }
-.agent-graph { width: 100%; min-height: 220px; background: rgba(0,0,0,0.2); border-radius: 12px; }
+.agent-graph { width: 100%; min-height: 260px; background: rgba(0,0,0,0.22); border-radius: 12px; }
 .graph-node { cursor: pointer; }
-.graph-node.selected circle { stroke: var(--lantern); stroke-width: 3; }
+.graph-node rect {
+  fill: #271f1b;
+  stroke: rgba(246, 239, 228, 0.18);
+  stroke-width: 1.5;
+}
+.graph-node.selected rect {
+  stroke: var(--lantern);
+  stroke-width: 2.5;
+  fill: #3a2d24;
+}
+.graph-node.error rect { stroke: var(--rust); }
+.graph-node .graph-kind {
+  fill: var(--amber);
+  font-size: 9px;
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+}
+.graph-node .graph-name {
+  fill: var(--parchment);
+  font-size: 11px;
+  font-family: var(--font-sans);
+}
+.graph-edge {
+  stroke: rgba(246, 239, 228, 0.28);
+  stroke-width: 2;
+}
+.graph-edge.hot { stroke: var(--amber); }
+.graph-edge.error { stroke: var(--rust); stroke-width: 2.5; }
+.graph-edge.selected { stroke: var(--lantern); }
+.graph-legend { margin-top: 0.55rem; font-size: 0.78rem; }
 
 .inspector { min-height: 280px; }
 .empty-inspector { color: var(--muted); padding: 1rem; }
@@ -250,7 +290,21 @@ a { color: var(--amber); }
 .split-detail {
   display: grid; grid-template-columns: 1.15fr 0.95fr; gap: 1rem;
 }
-@media (max-width: 1100px) { .split-detail { grid-template-columns: 1fr; } }
+.trace-detail-grid {
+  display: grid;
+  grid-template-columns: 1.05fr 1fr 1.05fr;
+  gap: 1rem;
+  align-items: start;
+}
+.trace-detail-grid .card { min-height: 420px; }
+.inspector-card { max-height: 72vh; overflow: auto; }
+@media (max-width: 1280px) {
+  .trace-detail-grid { grid-template-columns: 1fr 1fr; }
+  .inspector-card { grid-column: 1 / -1; }
+}
+@media (max-width: 1100px) {
+  .split-detail, .trace-detail-grid { grid-template-columns: 1fr; }
+}
 
 .toast {
   position: fixed; right: 1rem; bottom: 1rem; background: var(--clay);

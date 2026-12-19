@@ -39,9 +39,18 @@ export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
 - **GenAI + OpenInference** attribute normalization into SQLite (WAL) with raw JSON preserved
 - **Projects, sessions, environments** (`prod` / `staging` / `dev`)
 - **Dashboard** — live SSE traces, span waterfall, agent execution graph, rich inspector, annotations, cost models, analytics
-- **Underground agent** — `mole scan` / `mole init` / `mole undo` (zero LLM tokens by default)
+- **Underground agent** — `mole scan` / `mole init` / `mole undo`
 - **Deterministic triggers** — latency, token budget, error burst, tool loops, PII/secret patterns → `notify_ui` / webhook / shell
 - **AWS self-hosting** — Docker, Compose, CloudFormation EC2 kit with Bearer auth + retention
+
+## Pricing
+
+| Tier | Price | What you get |
+|---|---|---|
+| **Open Source (MIT)** | Free | Self-host locally or on AWS. Bring your own LLM API key (BYOK) to run optional Mole underground agent LLM features. |
+| **Mole Cloud** | Starting at **$10/mo** | Managed hosting + managed Mole agent with included monthly credits, then pay-as-you-go credit top-ups. Early access / waitlist — no fake checkout. |
+
+Contact `hello@prushtech.com` for Mole Cloud early access.
 
 ## CLI
 

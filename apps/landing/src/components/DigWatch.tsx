@@ -25,7 +25,7 @@ const LAYER_COPY: Record<TunnelLayerId, { title: string; body: string }> = {
   },
   insights: {
     title: "Underground Insights",
-    body: "Deterministic triggers watch errors, latency, and token spikes with cooldowns. Click Diagnose Span on a failing span for a bounded summary—no API key required for the core path.",
+    body: "Deterministic triggers watch errors, latency, and token spikes with cooldowns. Click Diagnose Span on a failing span for a bounded summary—bring your own LLM key only if you want an optional LLM pass.",
   },
 };
 

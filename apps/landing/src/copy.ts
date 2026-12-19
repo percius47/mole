@@ -4,7 +4,7 @@ export const HERO = {
   eyebrow: "MIT Open-Source · Local-First & AWS Self-Hosted",
   h1: "Follow your AI agents underground.",
   subhead:
-    "Mole is a clean-room, MIT-licensed OpenTelemetry tracer and dashboard for LLM agents. Start it on your laptop in one command, or self-host it on your own AWS across prod, staging, and dev. A lightweight underground agent scans your repo, wires up tracing in one line, and catches slow spans, errors, and token spikes—with zero LLM API key required.",
+    "Mole is a clean-room, MIT-licensed OpenTelemetry tracer and dashboard for LLM agents. Start it on your laptop in one command, or self-host it on your own AWS across prod, staging, and dev. A lightweight underground agent scans your repo, wires up tracing in one line, and catches slow spans, errors, and token spikes.",
   primaryCta: "mole start",
   cloneHint:
     "From a GitHub clone: npm install && npx tsx src/cli/index.ts start. After install, mole start. If the package is published: npx mole start.",
@@ -56,8 +56,8 @@ export const FEATURES = [
         body: "mole init generates a standalone bootstrap file (mole_tracing.py or mole_tracing.ts) and a 1-line entrypoint import—previewed as a unified diff by default. Dirty-file checks come standard, no silent npm/pip installs ever happen behind your back, and mole undo reverts the patch in one command.",
       },
       {
-        label: "Deterministic triggers, zero API key",
-        body: "Set ingest-time rules on status, span_kind, min_duration_ms, min_tokens, service_name, and model_contains with per-trigger cooldown_sec. Fire UI alerts, webhooks, or your own shell commands—no LLM in the hot path, no API key needed.",
+        label: "Deterministic triggers",
+        body: "Set ingest-time rules on status, span_kind, min_duration_ms, min_tokens, service_name, and model_contains with per-trigger cooldown_sec. Fire UI alerts, webhooks, or your own shell commands—no LLM in the hot path.",
       },
     ],
   },
@@ -128,6 +128,49 @@ export const AWS_CFN = `aws cloudformation deploy \\
     InstanceType=t3.small \\
     RetentionDays=14`;
 
+export const PRICING = {
+  eyebrow: "Pricing",
+  title: "Dig free. Cloud when you are ready.",
+  subhead:
+    "Self-host Mole under MIT, or join Mole Cloud for managed hosting and a managed underground agent.",
+  tiers: [
+    {
+      id: "oss",
+      name: "Open Source",
+      kicker: "MIT · Free",
+      price: "Free",
+      priceNote: "forever",
+      blurb:
+        "Self-host locally or on your own AWS. Bring your own LLM API key (BYOK) when you want the Mole underground agent to use an LLM.",
+      features: [
+        "Full OTLP tracer + local dashboard",
+        "mole scan / init / undo + deterministic triggers",
+        "Docker + CloudFormation/EC2 self-hosting kit",
+        "BYOK for optional LLM diagnosis & proposals",
+      ],
+      cta: "View on GitHub",
+      featured: false,
+    },
+    {
+      id: "cloud",
+      name: "Mole Cloud",
+      kicker: "Managed · Early access",
+      price: "Starting at $10/mo",
+      priceNote: "credits included",
+      blurb:
+        "Managed hosting plus a managed Mole agent with included monthly credits, then pay-as-you-go credit top-ups as you dig deeper.",
+      features: [
+        "Hosted Mole for prod, staging, and dev",
+        "Managed underground agent (no DIY ops)",
+        "Monthly credits included",
+        "Pay-as-you-go credit top-ups after usage",
+      ],
+      cta: "Join early access",
+      featured: true,
+    },
+  ],
+};
+
 export const FAQS = [
   {
     q: "Why build a clean-room MIT tracer instead of running Arize Phoenix?",
@@ -139,7 +182,11 @@ export const FAQS = [
   },
   {
     q: "Do I need an LLM API key to use Mole?",
-    a: "No. Trace ingest, SQLite storage, the web dashboard, repo scanning, template-based setup, and deterministic triggers all run locally with zero LLM tokens and no API key. An LLM is only used if you explicitly click Diagnose Span on a failing span and an OpenAI or Anthropic API key is present; otherwise Diagnose Span still returns a deterministic summary.",
+    a: "Trace ingest, SQLite storage, the web dashboard, repo scanning, template-based setup, and deterministic triggers run without an LLM. On the open-source tier, bring your own LLM API key (BYOK) only if you want optional LLM-backed diagnosis or proposals. Mole Cloud includes a managed Mole agent with monthly credits instead of requiring you to wire keys yourself.",
+  },
+  {
+    q: "What is the difference between Open Source and Mole Cloud?",
+    a: "Open Source (MIT, Free) is self-hosted—locally or on your AWS—with BYOK for any LLM-powered agent features. Mole Cloud starts at $10/mo for managed hosting and a managed Mole agent with included monthly credits, plus pay-as-you-go top-ups after that. Early access is waitlist-only; there is no fake checkout on the site.",
   },
   {
     q: "Which OTLP formats and SDKs work out of the box?",
@@ -151,7 +198,7 @@ export const FAQS = [
   },
   {
     q: "What is intentionally NOT in v1?",
-    a: "Evals, datasets, a prompt playground, hosted SaaS multi-tenancy, and an Electron/Tauri desktop wrapper. v1 is focused on doing three things well: clean-room OTLP tracing, non-destructive repo setup, and zero-API-key deterministic triggers.",
+    a: "Evals, datasets, a prompt playground, and an Electron/Tauri desktop wrapper. v1 focuses on clean-room OTLP tracing, non-destructive repo setup, deterministic triggers, and a clear path from self-host MIT to managed Mole Cloud.",
   },
   {
     q: "Who built Mole, and how can I contribute?",
