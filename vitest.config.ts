@@ -8,6 +8,8 @@ export default defineConfig({
     fileParallelism: false,
     env: {
       MOLE_NO_SIGNAL_HANDLERS: "1",
+      // node:sqlite is still experimental — keep CI/test output warning-free.
+      NODE_OPTIONS: "--disable-warning=ExperimentalWarning",
     },
   },
 });

@@ -38,6 +38,20 @@ export function loadServerConfig(overrides: Partial<ServerConfig> = {}): ServerC
   };
 }
 
+/**
+ * Resolve DB path for `mole mcp`:
+ * `--db` > `MOLE_DB_PATH` > `<cwd>/.mole/traces.db`
+ */
+export function resolveMcpDbPath(
+  opts: { db?: string } = {},
+  env: NodeJS.ProcessEnv = process.env,
+  cwd: string = process.cwd()
+): string {
+  if (opts.db) return path.resolve(opts.db);
+  if (env.MOLE_DB_PATH) return path.resolve(env.MOLE_DB_PATH);
+  return path.join(cwd, ".mole", "traces.db");
+}
+
 export const KNOWN_ENVIRONMENTS = ["prod", "staging", "dev"] as const;
 
 export function normalizeEnvironment(raw: unknown): string {

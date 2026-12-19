@@ -238,7 +238,7 @@ console.log(JSON.stringify(captured));
     expect(byName.grandchild.kind).toBe("llm");
   });
 
-  it("Python contextvars propagate parent-child trace_id/parent_span_id", () => {
+  it("Python contextvars propagate parent-child; root is not self-parent", () => {
     const dir = tmpDir("mole-py-ctx-");
     fs.writeFileSync(path.join(dir, "requirements.txt"), "anthropic\n");
     fs.writeFileSync(path.join(dir, "main.py"), "def main():\n    return 1\n");
@@ -254,7 +254,6 @@ os.environ["OTEL_EXPORTER_OTLP_ENDPOINT"] = "http://127.0.0.1:9"
 captured = []
 import mole_tracing as mt
 
-_orig = mt.urllib.request.urlopen
 def fake_urlopen(req, timeout=2):
     body = json.loads(req.data.decode("utf-8"))
     for rs in body.get("resourceSpans", []):
@@ -304,6 +303,11 @@ print(json.dumps(captured))
     expect(byName.parent).toBeTruthy();
     expect(byName.child).toBeTruthy();
     expect(byName.grandchild).toBeTruthy();
+    // Root must NOT self-parent
+    expect(byName.parent.parentSpanId == null || byName.parent.parentSpanId === "").toBe(
+      true
+    );
+    expect(byName.parent.parentSpanId).not.toBe(byName.parent.spanId);
     expect(byName.child.traceId).toBe(byName.parent.traceId);
     expect(byName.grandchild.traceId).toBe(byName.parent.traceId);
     expect(byName.child.parentSpanId).toBe(byName.parent.spanId);
@@ -477,6 +481,136 @@ describe("P0: CloudFormation AMI + docker workflow", () => {
     expect(wf).toContain("ghcr.io/percius47/mole");
     expect(wf).toContain("branches: [main]");
     expect(wf).toMatch(/tags:.*v\*/s);
+  });
+});
+
+describe("P1: mole mcp respects MOLE_DB_PATH", () => {
+  it("resolveMcpDbPath prefers --db, then MOLE_DB_PATH, then cwd default", async () => {
+    const { resolveMcpDbPath } = await import("../src/shared/config.js");
+    const cwd = "/tmp/mole-mcp-cwd";
+    expect(resolveMcpDbPath({ db: "/custom/a.db" }, {}, cwd)).toBe(
+      path.resolve("/custom/a.db")
+    );
+    expect(
+      resolveMcpDbPath({}, { MOLE_DB_PATH: "/env/traces.db" }, cwd)
+    ).toBe(path.resolve("/env/traces.db"));
+    expect(resolveMcpDbPath({}, {}, cwd)).toBe(path.join(cwd, ".mole", "traces.db"));
+  });
+
+  it("mole mcp without --db opens MOLE_DB_PATH", async () => {
+    const dir = tmpDir("mole-mcp-env-");
+    const customDb = path.join(dir, "custom-traces.db");
+    // Seed a distinctive trace into the custom DB
+    const seed = new MoleDb(customDb);
+    seed.ingestSpans([
+      {
+        spanId: "mcp_span_1",
+        traceId: "mcp_trace_env",
+        parentSpanId: null,
+        name: "mcp.env.check",
+        spanKind: "agent",
+        serviceName: "mcp-env-service",
+        projectName: "mcp",
+        sessionId: null,
+        environment: "dev",
+        startTimeNs: 1e6,
+        endTimeNs: 2e6,
+        durationMs: 1,
+        statusCode: "ok",
+        statusMessage: null,
+        model: null,
+        provider: null,
+        inputTokens: null,
+        outputTokens: null,
+        totalTokens: null,
+        estimatedCostUsd: null,
+        inputPreview: null,
+        outputPreview: null,
+        attributes: {},
+        events: [],
+        resource: {},
+      },
+    ]);
+    seed.close();
+
+    const cli = path.join(REPO_ROOT, "src/cli/index.ts");
+    const { spawn } = await import("node:child_process");
+    const child = spawn(
+      process.execPath,
+      ["--import", TSX_LOADER, cli, "mcp"],
+      {
+        cwd: dir,
+        env: {
+          ...process.env,
+          MOLE_DB_PATH: customDb,
+          NODE_OPTIONS: "--disable-warning=ExperimentalWarning",
+        },
+        stdio: ["pipe", "pipe", "pipe"],
+      }
+    );
+
+    const chunks: Buffer[] = [];
+    child.stdout.on("data", (c: Buffer) => chunks.push(c));
+
+    const req = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "list_traces", arguments: { limit: 5 } },
+    });
+    child.stdin.write(req + "\n");
+
+    const reply = await new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("mcp timeout")), 10_000);
+      child.stdout.on("data", () => {
+        const text = Buffer.concat(chunks).toString("utf8");
+        if (text.includes("\n")) {
+          clearTimeout(timer);
+          resolve(text);
+        }
+      });
+      child.on("error", reject);
+    });
+
+    child.kill("SIGTERM");
+    const line = reply
+      .split("\n")
+      .map((l) => l.trim())
+      .find((l) => l.startsWith("{"));
+    expect(line).toBeTruthy();
+    const parsed = JSON.parse(line!) as {
+      result?: { structuredContent?: { items?: Array<{ id: string; name: string }> } };
+      error?: unknown;
+    };
+    expect(parsed.error).toBeUndefined();
+    const items = parsed.result?.structuredContent?.items ?? [];
+    expect(items.some((t) => t.id === "mcp_trace_env")).toBe(true);
+    expect(items.some((t) => t.name === "mcp.env.check")).toBe(true);
+  });
+});
+
+describe("node:sqlite migration", () => {
+  it("opens WAL DB without better-sqlite3 and runs queries", () => {
+    expect(() => createRequire(import.meta.url).resolve("better-sqlite3")).toThrow();
+    const dbPath = path.join(os.tmpdir(), `mole-node-sqlite-${Date.now()}.db`);
+    cleanups.push(() => {
+      try {
+        fs.unlinkSync(dbPath);
+      } catch {
+        /* ignore */
+      }
+      try {
+        fs.unlinkSync(dbPath + "-wal");
+        fs.unlinkSync(dbPath + "-shm");
+      } catch {
+        /* ignore */
+      }
+    });
+    const db = new MoleDb(dbPath);
+    expect(db.healthCheck().ok).toBe(true);
+    db.ingestSpans([makeSlowSpan("nsql1")]);
+    expect(db.listTraces({}).items.length).toBeGreaterThanOrEqual(1);
+    db.close();
   });
 });
 

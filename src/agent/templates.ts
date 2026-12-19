@@ -567,10 +567,28 @@ def export_mole_span(
     if not _should_export_span(name, route):
         return
 
-    parent = _mole_ctx.get()
-    resolved_trace = trace_id or (parent["trace_id"] if parent else None) or _hex(16)
-    resolved_span = span_id or _hex(8)
-    resolved_parent = parent_span_id or (parent["span_id"] if parent else None)
+    # Capture outer context BEFORE relying on it. Decorators/spans may have already
+    # set _mole_ctx to the *current* span while still in their finally block — never
+    # treat that as a parent (would make root spans self-parent).
+    outer = _mole_ctx.get()
+    if trace_id is not None:
+        resolved_trace = trace_id
+    elif outer is not None:
+        resolved_trace = outer["trace_id"]
+    else:
+        resolved_trace = _hex(16)
+
+    resolved_span = span_id if span_id is not None else _hex(8)
+
+    if parent_span_id is not None:
+        resolved_parent = parent_span_id
+    elif span_id is not None:
+        # Caller supplied an explicit span id (decorator / context-manager path)
+        # with parent_span_id=None → this is a root span. Do NOT read outer/self.
+        resolved_parent = None
+    else:
+        # Fully implicit export — inherit from the active outer context if any.
+        resolved_parent = outer["span_id"] if outer else None
 
     start = int((start_ms if start_ms is not None else time.time() * 1000) * 1_000_000)
     end = int((end_ms if end_ms is not None else time.time() * 1000) * 1_000_000)
@@ -605,7 +623,7 @@ def export_mole_span(
         "attributes": otel_attrs,
         "status": {"code": 2 if status == "error" else 1},
     }
-    if resolved_parent:
+    if resolved_parent is not None:
         span_obj["parentSpanId"] = resolved_parent
 
     body = {

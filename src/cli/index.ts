@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import open from "open";
 import { applyInstrumentation, previewInstrumentation, undoInstrumentation } from "../agent/patcher.js";
 import { scanRepo } from "../agent/scanner.js";
-import { loadServerConfig, normalizeEnvironment } from "../shared/config.js";
+import { loadServerConfig, normalizeEnvironment, resolveMcpDbPath } from "../shared/config.js";
 import { MoleDb } from "../server/db.js";
 import { startMoleServer } from "../server/app.js";
 import { emitTestTraces } from "../server/test-trace.js";
@@ -172,7 +172,7 @@ cli
   .option("--db <path>", "SQLite database path")
   .action(async (opts: { db?: string }) => {
     const { runMcpStdio } = await import("../mcp/stdio.js");
-    const dbPath = opts.db ?? path.join(process.cwd(), ".mole", "traces.db");
+    const dbPath = resolveMcpDbPath(opts);
     const db = new MoleDb(dbPath);
     const onExit = () => {
       try {
