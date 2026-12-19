@@ -1,11 +1,14 @@
 {
-  "name": "mole",
+  "name": "@prushtech/mole",
   "version": "1.0.0",
   "description": "Clean-room MIT-licensed self-hosted AI agent observability tracer, dashboard, CLI, and underground insights agent",
   "license": "MIT",
   "type": "module",
   "bin": {
     "mole": "./dist/cli/index.js"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "files": [
     "dist",

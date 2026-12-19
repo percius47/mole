@@ -96,7 +96,7 @@ npx tsx src/cli/index.ts start
 # After npm run build, the CLI is available as:
 # mole start
 # If the package is published:
-# npx mole start
+# npx @prushtech/mole start
 
 # 1. Start the local OTLP collector + dashboard (127.0.0.1:4318)
 mole start
