@@ -24,6 +24,12 @@ export interface TraceRow {
   updated_at: string;
 }
 
+/** Trace row enriched with optional search match context. */
+export interface TraceSearchHit extends TraceRow {
+  match_reason?: string | null;
+  match_snippet?: string | null;
+}
+
 export interface SpanRow {
   span_id: string;
   trace_id: string;
@@ -126,6 +132,11 @@ export interface TriggerRunRow {
   status: string;
   output_json: string | null;
   fired_at: string;
+  /** CamelCase aliases for UI / API consumers. */
+  traceId?: string | null;
+  spanId?: string | null;
+  createdAt?: string;
+  trigger_name?: string | null;
 }
 
 export interface InsightRow {

@@ -183,7 +183,15 @@ export function createApiRoutes(db: MoleDb, bus: EventBus): Hono {
     return ok ? c.json({ ok: true }) : c.json({ error: "not found" }, 404);
   });
 
-  api.get("/trigger-runs", (c) => c.json({ items: db.listTriggerRuns(100) }));
+  api.get("/trigger-runs", (c) => {
+    const items = db.listTriggerRuns(100).map((r) => ({
+      ...r,
+      traceId: r.trace_id,
+      spanId: r.span_id,
+      createdAt: r.fired_at,
+    }));
+    return c.json({ items });
+  });
 
   api.post("/triggers/:id/run", async (c) => {
     const trg = db.getTrigger(c.req.param("id"));

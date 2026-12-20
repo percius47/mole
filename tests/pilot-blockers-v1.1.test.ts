@@ -129,8 +129,10 @@ console.log(JSON.stringify({ result, elapsed, flushElapsed }));
   it("generated bootstrap never awaits exportMoleSpan in withMoleTrace finally", () => {
     const src = getTsBootstrapSource();
     expect(src).toContain("flushMoleSpans");
-    expect(src).toContain("AbortController");
     expect(src).toContain("MOLE_EXPORT_TIMEOUT_MS");
+    expect(src).toMatch(/node:http/);
+    expect(src).toMatch(/\.unref\(/);
+    expect(src).toMatch(/EXPORT_TIMEOUT_MS/);
     expect(src).toMatch(/finally\s*\{[\s\S]*?exportMoleSpan\(/);
     expect(src).not.toMatch(/finally\s*\{[\s\S]*?await\s+exportMoleSpan\(/);
   });
@@ -249,6 +251,10 @@ describe("P0: strict-TS monorepo scan + init", () => {
     // Typecheck generated bootstrap alone under strict flags (no DOM lib).
     const checkDir = path.join(dir, "tsc-check");
     fs.mkdirSync(checkDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(checkDir, "package.json"),
+      JSON.stringify({ name: "tsc-check", type: "module" })
+    );
     fs.copyFileSync(
       path.join(dir, "src/mole_tracing.ts"),
       path.join(checkDir, "mole_tracing.ts")
@@ -576,7 +582,7 @@ describe("P0 follow-up: gitignore walk-up for monorepo init", () => {
     expect(fs.existsSync(path.join(api, ".gitignore"))).toBe(false);
 
     // Idempotent
-    expect(ensureMoleGitignore(api)).toBe(false);
+    expect(ensureMoleGitignore(api)).toBeNull();
   });
 });
 

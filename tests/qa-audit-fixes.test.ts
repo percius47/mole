@@ -1,7 +1,8 @@
 /**
  * End-to-end verification for P0/P1/P2 QA-audit fixes.
  */
-import { execFileSync, execSync } from "node:child_process";
+import { execFileSync, execSync, spawn } from "node:child_process";
+import { createServer } from "node:http";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
@@ -36,6 +37,34 @@ function runWithTsx(
     cwd: opts.cwd ?? REPO_ROOT,
     encoding: "utf8",
     env: { ...process.env, ...(opts.env ?? {}) },
+  });
+}
+
+/** Async runner so the parent event loop can serve an in-process HTTP collector. */
+function runWithTsxAsync(
+  args: string[],
+  opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}
+): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      process.execPath,
+      ["--import", TSX_LOADER, ...args],
+      {
+        cwd: opts.cwd ?? REPO_ROOT,
+        env: { ...process.env, ...(opts.env ?? {}) },
+        stdio: ["ignore", "pipe", "pipe"],
+      }
+    );
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (d: Buffer) => {
+      stdout += d.toString("utf8");
+    });
+    child.stderr.on("data", (d: Buffer) => {
+      stderr += d.toString("utf8");
+    });
+    child.on("error", reject);
+    child.on("close", (code) => resolve({ code, stdout, stderr }));
   });
 }
 
@@ -182,36 +211,56 @@ describe("P1: parent-child trace propagation", () => {
       kind?: string;
     }> = [];
 
+    // Capture exports via a real HTTP collector (bootstrap uses node:http, not fetch).
+    const captured: typeof spans = [];
+    const collector = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c) => chunks.push(c));
+      req.on("end", () => {
+        try {
+          const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+          for (const rs of body.resourceSpans ?? []) {
+            for (const ss of rs.scopeSpans ?? []) {
+              for (const sp of ss.spans ?? []) {
+                const kind = (sp.attributes ?? []).find(
+                  (a: { key: string }) => a.key === "openinference.span.kind"
+                )?.value?.stringValue;
+                captured.push({
+                  name: sp.name,
+                  traceId: sp.traceId,
+                  spanId: sp.spanId,
+                  parentSpanId: sp.parentSpanId,
+                  kind,
+                });
+              }
+            }
+          }
+        } catch {
+          /* ignore */
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end("{}");
+      });
+    });
+    await new Promise<void>((resolve) => collector.listen(0, "127.0.0.1", resolve));
+    cleanups.push(
+      () =>
+        new Promise<void>((resolve) => {
+          collector.close(() => resolve());
+        })
+    );
+    const addr = collector.address();
+    if (!addr || typeof addr === "string") throw new Error("no port");
+    const endpoint = `http://127.0.0.1:${addr.port}`;
+
     const runnerPath = path.join(dir, "run-als.mjs");
-    // Capture export payloads by stubbing fetch before import.
     fs.writeFileSync(
       runnerPath,
       `
 import { pathToFileURL } from "node:url";
-const captured = [];
-globalThis.fetch = async (url, init) => {
-  try {
-    const body = JSON.parse(init.body);
-    for (const rs of body.resourceSpans ?? []) {
-      for (const ss of rs.scopeSpans ?? []) {
-        for (const sp of ss.spans ?? []) {
-          const kind = (sp.attributes ?? []).find(a => a.key === "openinference.span.kind")?.value?.stringValue;
-          captured.push({
-            name: sp.name,
-            traceId: sp.traceId,
-            spanId: sp.spanId,
-            parentSpanId: sp.parentSpanId,
-            kind,
-          });
-        }
-      }
-    }
-  } catch {}
-  return new Response("{}", { status: 200 });
-};
 process.env.MOLE_MODE = "selective";
 process.env.MOLE_SAMPLE_RATE = "1";
-process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
+process.env.OTEL_EXPORTER_OTLP_ENDPOINT = ${JSON.stringify(endpoint)};
 const mod = await import(pathToFileURL(${JSON.stringify(
         path.join(dir, "src/mole_tracing.ts")
       )}).href);
@@ -222,24 +271,23 @@ await withMoleTrace("parent", async () => {
   });
 });
 await flushMoleSpans(2000);
-console.log(JSON.stringify(captured));
+console.log("flushed");
 `
     );
 
-    const out = runWithTsx([runnerPath], { cwd: REPO_ROOT }).trim();
-    const lastLine = out.split("\n").filter(Boolean).at(-1)!;
-    const captured = JSON.parse(lastLine) as typeof spans;
+    const ran = await runWithTsxAsync([runnerPath], { cwd: REPO_ROOT });
+    expect(ran.code, ran.stderr).toBe(0);
     expect(captured.length).toBeGreaterThanOrEqual(3);
     const byName = Object.fromEntries(captured.map((s) => [s.name, s]));
     expect(byName.parent).toBeTruthy();
     expect(byName.child).toBeTruthy();
     expect(byName.grandchild).toBeTruthy();
-    expect(byName.child.traceId).toBe(byName.parent.traceId);
-    expect(byName.grandchild.traceId).toBe(byName.parent.traceId);
-    expect(byName.child.parentSpanId).toBe(byName.parent.spanId);
-    expect(byName.grandchild.parentSpanId).toBe(byName.child.spanId);
-    expect(byName.child.kind).toBe("tool");
-    expect(byName.grandchild.kind).toBe("llm");
+    expect(byName.child!.traceId).toBe(byName.parent!.traceId);
+    expect(byName.grandchild!.traceId).toBe(byName.parent!.traceId);
+    expect(byName.child!.parentSpanId).toBe(byName.parent!.spanId);
+    expect(byName.grandchild!.parentSpanId).toBe(byName.child!.spanId);
+    expect(byName.child!.kind).toBe("tool");
+    expect(byName.grandchild!.kind).toBe("llm");
   });
 
   it("Python contextvars propagate parent-child; root is not self-parent", () => {
@@ -660,33 +708,57 @@ describe("P1: auto-mode LLM fetch wrap vs selective", () => {
     expect(bootstrap).toContain("api.anthropic.com");
     expect(bootstrap).toContain('MODE === "selective"');
 
+    const llmSpans: Array<{ name: string; kind?: string }> = [];
+    const collector = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c) => chunks.push(c));
+      req.on("end", () => {
+        try {
+          const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+          for (const rs of body.resourceSpans ?? []) {
+            for (const ss of rs.scopeSpans ?? []) {
+              for (const sp of ss.spans ?? []) {
+                const kind = (sp.attributes ?? []).find(
+                  (a: { key: string }) => a.key === "openinference.span.kind"
+                )?.value?.stringValue;
+                llmSpans.push({ name: sp.name, kind });
+              }
+            }
+          }
+        } catch {
+          /* ignore */
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end("{}");
+      });
+    });
+    await new Promise<void>((resolve) => collector.listen(0, "127.0.0.1", resolve));
+    cleanups.push(
+      () =>
+        new Promise<void>((resolve) => {
+          collector.close(() => resolve());
+        })
+    );
+    const addr = collector.address();
+    if (!addr || typeof addr === "string") throw new Error("no port");
+    const endpoint = `http://127.0.0.1:${addr.port}`;
+
     const runner = path.join(dir, "run-fetch.mjs");
     fs.writeFileSync(
       runner,
       `
 import { pathToFileURL } from "node:url";
-const llmSpans = [];
-const realFetch = globalThis.fetch;
+// Stub only LLM host fetch — OTLP export uses node:http against the local collector.
+const realFetch = globalThis.fetch.bind(globalThis);
 globalThis.fetch = async (url, init) => {
-  if (String(url).includes("/v1/traces")) {
-    try {
-      const body = JSON.parse(init.body);
-      for (const rs of body.resourceSpans ?? []) {
-        for (const ss of rs.scopeSpans ?? []) {
-          for (const sp of ss.spans ?? []) {
-            const kind = (sp.attributes ?? []).find(a => a.key === "openinference.span.kind")?.value?.stringValue;
-            llmSpans.push({ name: sp.name, kind });
-          }
-        }
-      }
-    } catch {}
-    return new Response("{}", { status: 200 });
+  if (String(url).includes("api.openai.com")) {
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
   }
-  return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  return realFetch(url, init);
 };
 process.env.MOLE_MODE = "auto";
 process.env.MOLE_SAMPLE_RATE = "1";
-process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
+process.env.OTEL_EXPORTER_OTLP_ENDPOINT = ${JSON.stringify(endpoint)};
 const { initMoleTracing, flushMoleSpans } = await import(pathToFileURL(${JSON.stringify(
         path.join(dir, "src/mole_tracing.ts")
       )}).href);
@@ -696,14 +768,12 @@ await fetch("https://api.openai.com/v1/chat/completions", {
   body: JSON.stringify({ model: "gpt-4o-mini" }),
 });
 await flushMoleSpans(2000);
-console.log(JSON.stringify(llmSpans));
+console.log("flushed");
 `
     );
-    const out = runWithTsx([runner], { cwd: REPO_ROOT });
-    const spans = JSON.parse(out.split("\n").filter(Boolean).at(-1)!);
-    expect(spans.some((s: { kind: string }) => s.kind === "llm")).toBe(true);
-    expect(spans.some((s: { name: string }) => s.name.includes("api.openai.com"))).toBe(
-      true
-    );
+    const ran = await runWithTsxAsync([runner], { cwd: REPO_ROOT });
+    expect(ran.code, ran.stderr).toBe(0);
+    expect(llmSpans.some((s) => s.kind === "llm")).toBe(true);
+    expect(llmSpans.some((s) => s.name.includes("api.openai.com"))).toBe(true);
   });
 });

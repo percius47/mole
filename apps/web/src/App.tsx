@@ -11,6 +11,7 @@ import { Sidebar } from "./components/Sidebar";
 import { SpanInspector } from "./components/SpanInspector";
 import { TraceTable } from "./components/TraceTable";
 import { Waterfall } from "./components/Waterfall";
+import { CopyButton } from "./components/CopyButton";
 import { formatMs, formatTokens, formatUsd } from "./format";
 import { useAuth } from "./hooks/useAuth";
 import { useEvents } from "./hooks/useEvents";
@@ -28,6 +29,7 @@ import type {
   SpanRow,
   TraceRow,
   TriggerRow,
+  TriggerRunRow,
   ViewId,
 } from "./types";
 
@@ -51,6 +53,7 @@ export function App() {
   const [costs, setCosts] = useState<CostModelRow[]>([]);
   const [triggers, setTriggers] = useState<TriggerRow[]>([]);
   const [insights, setInsights] = useState<InsightRow[]>([]);
+  const [triggerRuns, setTriggerRuns] = useState<TriggerRunRow[]>([]);
   const [repoPath, setRepoPath] = useState(".");
   const [initMode, setInitMode] = useState<"auto" | "selective">("auto");
   const [scanResult, setScanResult] = useState<RepoProfile | null>(null);
@@ -69,12 +72,13 @@ export function App() {
     setTraces(res.items);
   }, [environment, kind, errorOnly, route.sessionId]);
 
-  const refreshDetail = useCallback(async (traceId: string) => {
+  const refreshDetail = useCallback(async (traceId: string, preferredSpanId?: string | null) => {
     const data = await api.getTrace(traceId);
     setDetailTrace(data.trace);
     setDetailSpans(data.spans);
     setSelectedSpanId((prev) => {
-      if (prev && data.spans.some((s) => s.span_id === prev)) return prev;
+      const want = preferredSpanId ?? prev;
+      if (want && data.spans.some((s) => s.span_id === want)) return want;
       const firstError = data.spans.find((s) => s.status_code === "error");
       return firstError?.span_id ?? data.spans[0]?.span_id ?? null;
     });
@@ -85,7 +89,7 @@ export function App() {
     try {
       if (route.view === "traces") {
         await refreshTraces();
-        if (route.traceId) await refreshDetail(route.traceId);
+        if (route.traceId) await refreshDetail(route.traceId, route.spanId);
         else {
           setDetailTrace(null);
           setDetailSpans([]);
@@ -100,9 +104,14 @@ export function App() {
           await api.analytics(environment === "all" ? undefined : environment)
         );
       } else if (route.view === "agent") {
-        const [t, i] = await Promise.all([api.listTriggers(), api.insights()]);
+        const [t, i, runs] = await Promise.all([
+          api.listTriggers(),
+          api.insights(),
+          api.triggerRuns(),
+        ]);
         setTriggers(t.items);
         setInsights(i.items);
+        setTriggerRuns(runs.items);
       } else if (route.view === "costs") {
         setCosts((await api.costModels()).items);
       }
@@ -239,7 +248,10 @@ export function App() {
                   <span className={`env-chip env-${detailTrace.environment}`}>
                     {detailTrace.environment}
                   </span>
-                  <span className="muted mono">{detailTrace.trace_id}</span>
+                  <span className="muted mono id-with-copy">
+                    {detailTrace.trace_id}
+                    <CopyButton text={detailTrace.trace_id} label="Copy" />
+                  </span>
                   <span className="muted">
                     {formatMs(detailTrace.duration_ms)} · {formatTokens(detailTrace.total_tokens)} ·{" "}
                     {formatUsd(detailTrace.estimated_cost_usd)}
@@ -388,6 +400,14 @@ export function App() {
               busyTest={busyTest}
               triggers={triggers}
               insights={insights}
+              triggerRuns={triggerRuns}
+              onOpenAlert={(traceId, spanId) => {
+                if (!traceId) return;
+                const hash = spanId
+                  ? `#/traces/${traceId}?span=${encodeURIComponent(spanId)}`
+                  : `#/traces/${traceId}`;
+                go(hash);
+              }}
               characterState={mcpPose}
               onScan={async () => {
                 setMcpPose("digging");

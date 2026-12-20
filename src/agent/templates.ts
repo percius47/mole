@@ -114,10 +114,14 @@ const TS_BOOTSTRAP = `/**
  *   MOLE_INCLUDE_SPANS / MOLE_EXCLUDE_SPANS
  *   MOLE_INCLUDE_ROUTES / MOLE_EXCLUDE_ROUTES
  *   MOLE_SAMPLE_RATE (0.0–1.0, default 1.0) — "0" means drop all spans
- *   MOLE_EXPORT_TIMEOUT_MS (default 1500) — hard AbortController timeout per export
+ *   MOLE_EXPORT_TIMEOUT_MS (default 1500) — hard connect/response timeout per export
  */
 import { AsyncLocalStorage } from "node:async_hooks";
+import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import http from "node:http";
+import https from "node:https";
+import { URL as NodeURL } from "node:url";
 
 const ENDPOINT =
   process.env["OTEL_EXPORTER_OTLP_ENDPOINT"] ?? "http://127.0.0.1:4318";
@@ -170,6 +174,10 @@ const MAX_PENDING_SPANS = 500;
 type PendingBody = string;
 const pendingQueue: PendingBody[] = [];
 let pumpRunning = false;
+/** >0 while flushMoleSpans is draining — forces in-process (awaitable) exports. */
+let flushDepth = 0;
+/** In-flight in-process exports — awaited by flushMoleSpans. */
+const inflightExports = new Set<Promise<void>>();
 
 function hex(n: number): string {
   return randomBytes(n).toString("hex");
@@ -231,30 +239,153 @@ type MoleFetch = typeof fetch;
 type MoleFetchInput = Parameters<MoleFetch>[0];
 type MoleFetchInit = Parameters<MoleFetch>[1];
 
-function rawFetch(): MoleFetch {
-  const g = globalThis as { __moleRawFetch?: MoleFetch };
-  return g.__moleRawFetch ?? fetch;
+/**
+ * In-process OTLP POST via node:http(s) with a hard EXPORT_TIMEOUT_MS deadline.
+ * Used while flushMoleSpans() is active so callers can await delivery.
+ *
+ * NOTE: A connecting TCP socket to a blackhole IP can keep the event loop alive even
+ * after socket.unref() (libuv connect req). Fire-and-forget exports therefore use
+ * sendBodyDetached() so short-lived CLIs exit immediately without an explicit flush.
+ */
+function sendBodyInProcess(body: string): Promise<void> {
+  const done = new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+    try {
+      const url = new NodeURL(\`\${ENDPOINT.replace(/\\/$/, "")}/v1/traces\`);
+      const isHttps = url.protocol === "https:";
+      const lib = isHttps ? https : http;
+      const headers: Record<string, string | number> = {
+        "content-type": "application/json",
+        "content-length": Buffer.byteLength(body),
+      };
+      const apiKey = process.env["MOLE_API_KEY"];
+      if (apiKey) headers["authorization"] = \`Bearer \${apiKey}\`;
+
+      const req = lib.request(
+        {
+          protocol: url.protocol,
+          hostname: url.hostname,
+          port: url.port || (isHttps ? 443 : 80),
+          path: \`\${url.pathname}\${url.search}\`,
+          method: "POST",
+          headers,
+          agent: false,
+        },
+        (res) => {
+          res.resume();
+          res.on("end", finish);
+          res.on("error", finish);
+        }
+      );
+
+      req.on("socket", (socket) => {
+        try {
+          socket.unref();
+        } catch {
+          /* ignore */
+        }
+      });
+      req.setTimeout(EXPORT_TIMEOUT_MS, () => {
+        req.destroy();
+        finish();
+      });
+      req.on("error", finish);
+      req.on("close", finish);
+
+      const timer = setTimeout(() => {
+        req.destroy();
+        finish();
+      }, EXPORT_TIMEOUT_MS);
+      // During flush the caller is awaiting — keep the timer ref'd so it always fires.
+      if (flushDepth === 0) timer.unref();
+      req.on("close", () => clearTimeout(timer));
+
+      req.write(body);
+      req.end();
+    } catch {
+      finish();
+    }
+  });
+  inflightExports.add(done);
+  void done.finally(() => inflightExports.delete(done));
+  return done;
 }
 
-async function sendBody(body: string): Promise<void> {
-  const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), EXPORT_TIMEOUT_MS);
+/**
+ * Spawn a detached, unref'd child to POST the body so the parent event loop is never
+ * pinned by a connecting TCP socket (blackhole / hung collectors).
+ */
+function sendBodyDetached(body: string): void {
   try {
-    const headers: Record<string, string> = {
-      "content-type": "application/json",
-    };
-    const apiKey = process.env["MOLE_API_KEY"];
-    if (apiKey) headers["authorization"] = \`Bearer \${apiKey}\`;
-    await rawFetch()(\`\${ENDPOINT.replace(/\\/$/, "")}/v1/traces\`, {
-      method: "POST",
-      headers,
-      body,
-      signal: ac.signal,
+    const target = \`\${ENDPOINT.replace(/\\/$/, "")}/v1/traces\`;
+    const apiKey = process.env["MOLE_API_KEY"] ?? "";
+    const script = [
+      'const http = require("node:http");',
+      'const https = require("node:https");',
+      'const { URL } = require("node:url");',
+      'const target = process.env.MOLE_EXPORT_URL;',
+      'const timeoutMs = Number(process.env.MOLE_EXPORT_TIMEOUT_MS || 1500);',
+      'const apiKey = process.env.MOLE_EXPORT_API_KEY || "";',
+      'let body = "";',
+      'process.stdin.setEncoding("utf8");',
+      'process.stdin.on("data", (c) => { body += c; });',
+      'process.stdin.on("end", () => {',
+      '  try {',
+      '    const url = new URL(target);',
+      '    const lib = url.protocol === "https:" ? https : http;',
+      '    const headers = {',
+      '      "content-type": "application/json",',
+      '      "content-length": Buffer.byteLength(body),',
+      '    };',
+      '    if (apiKey) headers.authorization = "Bearer " + apiKey;',
+      '    const req = lib.request(',
+      '      {',
+      '        protocol: url.protocol,',
+      '        hostname: url.hostname,',
+      '        port: url.port || (url.protocol === "https:" ? 443 : 80),',
+      '        path: url.pathname + url.search,',
+      '        method: "POST",',
+      '        headers,',
+      '        agent: false,',
+      '      },',
+      '      (res) => {',
+      '        res.resume();',
+      '        res.on("end", () => process.exit(0));',
+      '      }',
+      '    );',
+      '    req.setTimeout(timeoutMs, () => {',
+      '      req.destroy();',
+      '      process.exit(0);',
+      '    });',
+      '    req.on("error", () => process.exit(0));',
+      '    setTimeout(() => process.exit(0), timeoutMs + 100).unref();',
+      '    req.write(body);',
+      '    req.end();',
+      '  } catch {',
+      '    process.exit(0);',
+      '  }',
+      '});',
+    ].join("\\n");
+    const child = spawn(process.execPath, ["-e", script], {
+      detached: true,
+      stdio: ["pipe", "ignore", "ignore"],
+      env: {
+        ...process.env,
+        MOLE_EXPORT_URL: target,
+        MOLE_EXPORT_TIMEOUT_MS: String(EXPORT_TIMEOUT_MS),
+        MOLE_EXPORT_API_KEY: apiKey,
+      },
     });
+    child.stdin?.write(body);
+    child.stdin?.end();
+    child.unref();
   } catch {
-    /* never crash / never log noisy errors by default */
-  } finally {
-    clearTimeout(timer);
+    /* never crash */
   }
 }
 
@@ -264,7 +395,13 @@ async function pumpPending(): Promise<void> {
   try {
     while (pendingQueue.length) {
       const body = pendingQueue.shift();
-      if (body) await sendBody(body);
+      if (!body) continue;
+      if (flushDepth > 0) {
+        await sendBodyInProcess(body);
+      } else {
+        // Detached child — parent can exit immediately even if the collector is a blackhole.
+        sendBodyDetached(body);
+      }
     }
   } finally {
     pumpRunning = false;
@@ -276,7 +413,11 @@ function enqueueExport(body: string): void {
   // Drop newest on overflow — never throw.
   if (pendingQueue.length >= MAX_PENDING_SPANS) return;
   pendingQueue.push(body);
-  void pumpPending();
+  // Defer one macrotask so an immediately-following flushMoleSpans() call can
+  // flip flushDepth and take over the queue with in-process (awaitable) exports.
+  setImmediate(() => {
+    void pumpPending();
+  });
 }
 
 /**
@@ -359,16 +500,30 @@ export function exportMoleSpan(input: {
   enqueueExport(body);
 }
 
-/** Drain pending exports (bounded). For short-lived CLI scripts/tests. */
+/** Drain pending + in-flight exports (bounded). For short-lived CLI scripts/tests. */
 export async function flushMoleSpans(timeoutMs = 2000): Promise<void> {
   const deadline = Date.now() + Math.max(0, timeoutMs);
-  while (pendingQueue.length || pumpRunning) {
-    if (Date.now() >= deadline) {
-      pendingQueue.length = 0;
-      return;
-    }
+  flushDepth += 1;
+  try {
     void pumpPending();
-    await new Promise<void>((r) => setTimeout(r, 10));
+    while (pendingQueue.length || pumpRunning || inflightExports.size) {
+      if (Date.now() >= deadline) {
+        pendingQueue.length = 0;
+        return;
+      }
+      void pumpPending();
+      if (inflightExports.size) {
+        const remaining = Math.max(0, deadline - Date.now());
+        await Promise.race([
+          Promise.allSettled([...inflightExports]),
+          new Promise<void>((r) => setTimeout(r, Math.min(25, remaining || 1))),
+        ]);
+      } else {
+        await new Promise<void>((r) => setTimeout(r, 10));
+      }
+    }
+  } finally {
+    flushDepth = Math.max(0, flushDepth - 1);
   }
 }
 
@@ -453,6 +608,19 @@ export async function withMoleTrace<T>(
 }
 
 /** Lightweight span helper — sync callback returns value; async returns Promise. */
+export function moleSpan(
+  name: string,
+  attrsOrOpts?: Record<string, string | number | boolean> | WithMoleTraceOptions
+): undefined;
+export function moleSpan<T>(
+  name: string,
+  fn: () => T | Promise<T>
+): T | Promise<T>;
+export function moleSpan<T>(
+  name: string,
+  attrsOrOpts: Record<string, string | number | boolean> | WithMoleTraceOptions,
+  fn: () => T | Promise<T>
+): T | Promise<T>;
 export function moleSpan<T>(
   name: string,
   attrsOrFn?:
@@ -460,7 +628,7 @@ export function moleSpan<T>(
     | WithMoleTraceOptions
     | (() => T | Promise<T>),
   maybeFn?: () => T | Promise<T>
-): T | Promise<T> | void {
+): T | Promise<T> | undefined {
   const isOpts =
     attrsOrFn != null &&
     typeof attrsOrFn === "object" &&
@@ -483,7 +651,7 @@ export function moleSpan<T>(
         "mole.env": ENVIRONMENT,
       },
     });
-    return;
+    return undefined;
   }
   return opts ? withMoleTrace(name, fn, opts) : withMoleTrace(name, fn);
 }
@@ -1085,7 +1253,7 @@ export function proposeInstrumentation(
       "# optional: npm i @opentelemetry/sdk-node @opentelemetry/exporter-trace-otlp-http",
     envSnippet: envSnippet(service, mode),
     notes: [
-      `Created ${bootstrapName} (fire-and-forget export, AbortController timeout).`,
+      `Created ${bootstrapName} (fire-and-forget export, bounded http timeout).`,
       `Prepended initMoleTracing() to ${entry} (import ${importPath}).`,
       mode === "selective"
         ? "MOLE_MODE=selective — use withMoleTrace / moleSpan for explicit spans."

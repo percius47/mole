@@ -649,7 +649,12 @@ export class MoleDb {
     kind?: string;
     limit?: number;
     cursor?: number;
-  }): { items: TraceRow[]; nextCursor: number | null } {
+  }): {
+    items: Array<
+      TraceRow & { match_reason?: string | null; match_snippet?: string | null }
+    >;
+    nextCursor: number | null;
+  } {
     const limit = Math.min(opts.limit ?? 50, 200);
     const cursor = opts.cursor ?? 0;
     const where: string[] = [];
@@ -681,11 +686,26 @@ export class MoleDb {
       params.push(`%${opts.model}%`);
     }
     if (opts.q) {
-      where.push(
-        `(root_span_name LIKE ? OR trace_id LIKE ? OR service_name LIKE ? OR project_name LIKE ? OR session_id LIKE ?)`
-      );
       const like = `%${opts.q}%`;
-      params.push(like, like, like, like, like);
+      // Search traces + nested span name / error / attributes / payloads.
+      where.push(
+        `(
+          root_span_name LIKE ? OR trace_id LIKE ? OR service_name LIKE ?
+          OR project_name LIKE ? OR session_id LIKE ?
+          OR EXISTS (
+            SELECT 1 FROM spans s
+            WHERE s.trace_id = traces.trace_id
+              AND (
+                s.name LIKE ?
+                OR IFNULL(s.status_message, '') LIKE ?
+                OR s.attributes_json LIKE ?
+                OR IFNULL(s.input_preview, '') LIKE ?
+                OR IFNULL(s.output_preview, '') LIKE ?
+              )
+          )
+        )`
+      );
+      params.push(like, like, like, like, like, like, like, like, like, like);
     }
     if (opts.kind) {
       where.push(
@@ -703,10 +723,88 @@ export class MoleDb {
     params.push(limit + 1, cursor);
     const rows = this.prepare(sql).all(...params) as unknown as TraceRow[];
     const hasMore = rows.length > limit;
+    const sliced = hasMore ? rows.slice(0, limit) : rows;
+    const items = opts.q
+      ? sliced.map((row) => {
+          const match = this.findTraceMatch(row.trace_id, opts.q!);
+          return {
+            ...row,
+            match_reason: match?.reason ?? null,
+            match_snippet: match?.snippet ?? null,
+          };
+        })
+      : sliced.map((row) => ({ ...row, match_reason: null, match_snippet: null }));
     return {
-      items: hasMore ? rows.slice(0, limit) : rows,
+      items,
       nextCursor: hasMore ? cursor + limit : null,
     };
+  }
+
+  /** Locate a human-readable match reason/snippet for a search query. */
+  findTraceMatch(
+    traceId: string,
+    q: string
+  ): { reason: string; snippet: string } | null {
+    const needle = q.toLowerCase();
+    const trace = this.prepare("SELECT * FROM traces WHERE trace_id = ?").get(
+      traceId
+    ) as TraceRow | undefined;
+    if (!trace) return null;
+
+    const check = (
+      reason: string,
+      value: string | null | undefined,
+      max = 120
+    ): { reason: string; snippet: string } | null => {
+      if (!value) return null;
+      const idx = value.toLowerCase().indexOf(needle);
+      if (idx < 0) return null;
+      const start = Math.max(0, idx - 24);
+      const end = Math.min(value.length, idx + needle.length + 48);
+      let snippet = value.slice(start, end).replace(/\s+/g, " ");
+      if (start > 0) snippet = `…${snippet}`;
+      if (end < value.length) snippet = `${snippet}…`;
+      if (snippet.length > max) snippet = `${snippet.slice(0, max)}…`;
+      return { reason, snippet };
+    };
+
+    for (const [reason, value] of [
+      ["trace_id", trace.trace_id],
+      ["session_id", trace.session_id],
+      ["service_name", trace.service_name],
+      ["root_span_name", trace.root_span_name],
+      ["project_name", trace.project_name],
+    ] as const) {
+      const hit = check(reason, value);
+      if (hit) return hit;
+    }
+
+    const spans = this
+      .prepare(
+        `SELECT name, status_message, attributes_json, input_preview, output_preview
+         FROM spans WHERE trace_id = ? ORDER BY start_time_ns ASC`
+      )
+      .all(traceId) as Array<{
+      name: string;
+      status_message: string | null;
+      attributes_json: string;
+      input_preview: string | null;
+      output_preview: string | null;
+    }>;
+
+    for (const span of spans) {
+      for (const [reason, value] of [
+        ["span.name", span.name],
+        ["span.error_message", span.status_message],
+        ["span.attributes", span.attributes_json],
+        ["span.input", span.input_preview],
+        ["span.output", span.output_preview],
+      ] as const) {
+        const hit = check(reason, value);
+        if (hit) return hit;
+      }
+    }
+    return { reason: "trace", snippet: q };
   }
 
   getTrace(traceId: string): { trace: TraceRow; spans: SpanRow[] } | null {
@@ -1069,10 +1167,32 @@ export class MoleDb {
     return row;
   }
 
-  listTriggerRuns(limit = 50): TriggerRunRow[] {
-    return this
-      .prepare("SELECT * FROM trigger_runs ORDER BY fired_at DESC LIMIT ?")
-      .all(limit) as unknown as TriggerRunRow[];
+  listTriggerRuns(limit = 50): Array<
+    TriggerRunRow & {
+      traceId: string | null;
+      spanId: string | null;
+      createdAt: string;
+      trigger_name: string | null;
+    }
+  > {
+    const rows = this
+      .prepare(
+        `SELECT r.*, t.name AS trigger_name
+         FROM trigger_runs r
+         LEFT JOIN triggers t ON t.id = r.trigger_id
+         ORDER BY r.fired_at DESC
+         LIMIT ?`
+      )
+      .all(limit) as unknown as Array<
+      TriggerRunRow & { trigger_name: string | null }
+    >;
+    return rows.map((r) => ({
+      ...r,
+      traceId: r.trace_id,
+      spanId: r.span_id,
+      createdAt: r.fired_at,
+      trigger_name: r.trigger_name ?? null,
+    }));
   }
 
   addInsight(input: {

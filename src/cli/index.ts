@@ -132,7 +132,7 @@ cli
   .action((repoPath = ".", opts: { force?: boolean } = {}) => {
     const abs = path.resolve(repoPath);
 
-    const tryUndoAt = (target: string): boolean => {
+    const tryUndoAt = (target: string): "ok" | "blocked" | "missing" => {
       const backup = readMoleBackup(target);
       const moleDir = path.join(target, ".mole");
       const dbPath = path.join(moleDir, "agent.db");
@@ -162,19 +162,19 @@ cli
           }));
         }
       }
-      if (!files?.length) return false;
+      if (!files?.length) return "missing";
 
       try {
         undoInstrumentation(
           target,
-          { files },
+          { files, gitignore: backup?.gitignore ?? null },
           { force: opts.force || files.some((f) => !f.postInitSha256) }
         );
       } catch (err) {
         if (err instanceof UndoBlockedError) {
           console.error(err.message);
           process.exitCode = 1;
-          return true;
+          return "blocked";
         }
         throw err;
       }
@@ -186,15 +186,20 @@ cli
         /* ignore */
       }
       console.log(`Reverted patch for ${target}`);
-      return true;
+      return "ok";
     };
 
-    if (tryUndoAt(abs)) return;
+    const rootResult = tryUndoAt(abs);
+    if (rootResult === "ok" || rootResult === "blocked") {
+      if (rootResult === "blocked") process.exitCode = 1;
+      return;
+    }
 
     // Auto-discover workspace backups when run from repo root
     const discovered = discoverMoleBackups(abs).filter((d) => d !== abs);
     if (discovered.length === 1) {
-      tryUndoAt(discovered[0]!);
+      const result = tryUndoAt(discovered[0]!);
+      if (result === "blocked" || result === "missing") process.exitCode = 1;
       return;
     }
     if (discovered.length > 1) {
@@ -335,7 +340,7 @@ cli
   );
 
 cli.help();
-cli.version("1.1.0");
+cli.version("1.1.1");
 
 const args = process.argv.slice(2);
 if (args.length === 0) {
