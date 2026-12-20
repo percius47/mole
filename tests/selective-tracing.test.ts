@@ -101,15 +101,18 @@ describe("mole init --mode selective", () => {
     expect(preview.unifiedDiff).toContain("MOLE_INCLUDE_SPANS");
     expect(preview.unifiedDiff).toContain("MOLE_EXCLUDE_SPANS");
     expect(preview.unifiedDiff).toContain("MOLE_SAMPLE_RATE");
-    expect(preview.unifiedDiff).toContain('MODE === "selective"');
+    const bootstrapFile = preview.patch.files.find((f) =>
+      f.path.endsWith("mole_tracing.ts")
+    );
+    expect(bootstrapFile?.content).toContain('MODE === "selective"');
 
     const applied = applyInstrumentation(dir, { mode: "selective" });
-    const bootstrap = fs.readFileSync(path.join(dir, "mole_tracing.ts"), "utf8");
+    const bootstrap = fs.readFileSync(path.join(dir, "src/mole_tracing.ts"), "utf8");
     expect(bootstrap).toContain("export async function withMoleTrace");
     expect(bootstrap).toContain("export function moleSpan");
     expect(bootstrap).toContain("MOLE_INCLUDE_ROUTES");
     undoInstrumentation(dir, applied);
-    expect(fs.existsSync(path.join(dir, "mole_tracing.ts"))).toBe(false);
+    expect(fs.existsSync(path.join(dir, "src/mole_tracing.ts"))).toBe(false);
   });
 
   it("generates Python bootstrap with @mole.trace and mole.span", () => {

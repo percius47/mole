@@ -7,6 +7,8 @@ import {
   diagnoseSpanOptionalLlm,
   evaluateTriggersForSpans,
 } from "../agent/triggers.js";
+import { isRedactionEnabled, redactSpanForStorage } from "../agent/redact.js";
+import { listErrorItems } from "../mcp/tools.js";
 import { newId } from "../shared/ids.js";
 import type { MoleDb } from "./db.js";
 import { normalizeOtlpExport, parseOtlpBody } from "./otlp.js";
@@ -225,6 +227,17 @@ export function createApiRoutes(db: MoleDb, bus: EventBus): Hono {
 
   api.get("/insights", (c) => c.json({ items: db.listInsights(100) }));
 
+  api.get("/errors", (c) => {
+    const q = c.req.query();
+    return c.json(
+      listErrorItems(db, {
+        env: q.env ?? q.environment ?? "all",
+        sinceMinutes: q.sinceMinutes ? Number(q.sinceMinutes) : 60,
+        limit: q.limit ? Number(q.limit) : 20,
+      })
+    );
+  });
+
   api.post("/agent/scan", async (c) => {
     const body = await c.req.json<{ repoPath: string }>();
     const profile = scanRepo(body.repoPath);
@@ -324,8 +337,19 @@ export function createIngestHandler(db: MoleDb, bus: EventBus) {
         normalizeOtlpExport(payload, db.getCostModels())
       );
       if (!spans.length) return c.json({});
-      const result = db.ingestSpans(spans);
+      // Evaluate triggers on originals so pii_secret still fires, then redact for storage.
       await evaluateTriggersForSpans(db, spans, bus);
+      const toStore = isRedactionEnabled()
+        ? spans.map((s) => redactSpanForStorage(s).span)
+        : spans;
+      const result = db.ingestSpans(toStore);
+      try {
+        db.pruneToMaxSizeMb(
+          Number(process.env.MOLE_MAX_DB_MB ?? 250) || 250
+        );
+      } catch {
+        /* ignore */
+      }
       for (const traceId of result.traceIds) {
         bus.emit("trace.ingested", { traceId, spanCount: result.spanCount });
       }

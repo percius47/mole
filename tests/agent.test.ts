@@ -66,13 +66,13 @@ describe("mole init + undo", () => {
     expect(preview.unifiedDiff).toContain("initMoleTracing");
 
     const applied = applyInstrumentation(dir);
-    expect(fs.existsSync(path.join(dir, "mole_tracing.ts"))).toBe(true);
+    expect(fs.existsSync(path.join(dir, "src/mole_tracing.ts"))).toBe(true);
     const entry = fs.readFileSync(path.join(dir, "src/index.ts"), "utf8");
     expect(entry).toContain("initMoleTracing");
-    expect(entry).toContain('from "../mole_tracing.js"');
+    expect(entry).toContain('from "./mole_tracing.js"');
 
     undoInstrumentation(dir, applied);
-    expect(fs.existsSync(path.join(dir, "mole_tracing.ts"))).toBe(false);
+    expect(fs.existsSync(path.join(dir, "src/mole_tracing.ts"))).toBe(false);
     expect(fs.readFileSync(path.join(dir, "src/index.ts"), "utf8")).toBe(
       `export async function main() {\n  return "ok";\n}\n`
     );

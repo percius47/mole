@@ -106,6 +106,9 @@ describe("P0: nested relative import for mole init", () => {
     expect(relativeBootstrapImport("src/agent/main.ts", "mole_tracing.ts")).toBe(
       "../../mole_tracing.js"
     );
+    expect(relativeBootstrapImport("src/main.ts", "src/mole_tracing.ts")).toBe(
+      "./mole_tracing.js"
+    );
   });
 
   it("applies nested src/index.ts import and executes cleanly", async () => {
@@ -126,12 +129,12 @@ describe("P0: nested relative import for mole init", () => {
     );
 
     const preview = previewInstrumentation(dir, { mode: "auto" });
-    expect(preview.unifiedDiff).toContain('from "../mole_tracing.js"');
+    expect(preview.unifiedDiff).toContain('from "./mole_tracing.js"');
 
     const applied = applyInstrumentation(dir, { mode: "auto" });
     const entry = fs.readFileSync(path.join(dir, "src/index.ts"), "utf8");
-    expect(entry).toMatch(/from ["']\.\.\/mole_tracing\.js["']/);
-    expect(fs.existsSync(path.join(dir, "mole_tracing.ts"))).toBe(true);
+    expect(entry).toMatch(/from ["']\.\/mole_tracing\.js["']/);
+    expect(fs.existsSync(path.join(dir, "src/mole_tracing.ts"))).toBe(true);
 
     // Execute the nested entrypoint so the relative ../mole_tracing.js import resolves.
     const runnerPath = path.join(dir, "run-nested.mjs");
@@ -210,14 +213,15 @@ process.env.MOLE_MODE = "selective";
 process.env.MOLE_SAMPLE_RATE = "1";
 process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
 const mod = await import(pathToFileURL(${JSON.stringify(
-        path.join(dir, "mole_tracing.ts")
+        path.join(dir, "src/mole_tracing.ts")
       )}).href);
-const { withMoleTrace, moleSpan } = mod;
+const { withMoleTrace, moleSpan, flushMoleSpans } = mod;
 await withMoleTrace("parent", async () => {
   await moleSpan("child", { kind: "tool" }, async () => {
     await moleSpan("grandchild", { kind: "llm" }, async () => "ok");
   });
 });
+await flushMoleSpans(2000);
 console.log(JSON.stringify(captured));
 `
     );
@@ -284,6 +288,7 @@ def run():
             return "ok"
 
 run()
+mt.flush_mole_spans(2000)
 print(json.dumps(captured))
 `;
     const pyPath = path.join(dir, "run_ctx.py");
@@ -368,7 +373,7 @@ describe("P1: MOLE_SAMPLE_RATE=0", () => {
     applyInstrumentation(dir, { mode: "selective" });
 
     // Assert generated bootstrap does not use \`|| 1\` after Number()
-    const bootstrap = fs.readFileSync(path.join(dir, "mole_tracing.ts"), "utf8");
+    const bootstrap = fs.readFileSync(path.join(dir, "src/mole_tracing.ts"), "utf8");
     expect(bootstrap).toContain("parseSampleRate");
     expect(bootstrap).not.toMatch(/Number\(process\.env\.MOLE_SAMPLE_RATE[^)]*\)\s*\|\|\s*1/);
 
@@ -382,10 +387,11 @@ globalThis.fetch = async () => { count++; return new Response("{}", { status: 20
 process.env.MOLE_MODE = "selective";
 process.env.MOLE_SAMPLE_RATE = "0";
 process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
-const { withMoleTrace } = await import(pathToFileURL(${JSON.stringify(
-        path.join(dir, "mole_tracing.ts")
+const { withMoleTrace, flushMoleSpans } = await import(pathToFileURL(${JSON.stringify(
+        path.join(dir, "src/mole_tracing.ts")
       )}).href);
 await withMoleTrace("should-drop", async () => "x");
+await flushMoleSpans(500);
 console.log("COUNT=" + count);
 `
     );
@@ -416,12 +422,12 @@ describe("P1: mole undo from different CWD cleans .mole/", () => {
     runWithTsx([cli, "init", repo, "--mode", "auto", "--apply", "--force"], {
       cwd: otherCwd,
     });
-    expect(fs.existsSync(path.join(repo, "mole_tracing.ts"))).toBe(true);
+    expect(fs.existsSync(path.join(repo, "src/mole_tracing.ts"))).toBe(true);
     expect(fs.existsSync(path.join(repo, ".mole", "agent.db"))).toBe(true);
     expect(fs.existsSync(path.join(otherCwd, ".mole"))).toBe(false);
 
     runWithTsx([cli, "undo", repo], { cwd: otherCwd });
-    expect(fs.existsSync(path.join(repo, "mole_tracing.ts"))).toBe(false);
+    expect(fs.existsSync(path.join(repo, "src/mole_tracing.ts"))).toBe(false);
     expect(fs.readFileSync(path.join(repo, "src/index.ts"), "utf8")).toBe(original);
     expect(fs.existsSync(path.join(repo, ".mole"))).toBe(false);
   });
@@ -648,7 +654,7 @@ describe("P1: auto-mode LLM fetch wrap vs selective", () => {
     fs.mkdirSync(path.join(dir, "src"), { recursive: true });
     fs.writeFileSync(path.join(dir, "src/index.ts"), `export const x = 1;\n`);
     applyInstrumentation(dir, { mode: "auto" });
-    const bootstrap = fs.readFileSync(path.join(dir, "mole_tracing.ts"), "utf8");
+    const bootstrap = fs.readFileSync(path.join(dir, "src/mole_tracing.ts"), "utf8");
     expect(bootstrap).toContain("wrapFetchForLlm");
     expect(bootstrap).toContain("api.openai.com");
     expect(bootstrap).toContain("api.anthropic.com");
@@ -681,16 +687,15 @@ globalThis.fetch = async (url, init) => {
 process.env.MOLE_MODE = "auto";
 process.env.MOLE_SAMPLE_RATE = "1";
 process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:9";
-const { initMoleTracing } = await import(pathToFileURL(${JSON.stringify(
-        path.join(dir, "mole_tracing.ts")
+const { initMoleTracing, flushMoleSpans } = await import(pathToFileURL(${JSON.stringify(
+        path.join(dir, "src/mole_tracing.ts")
       )}).href);
 initMoleTracing();
 await fetch("https://api.openai.com/v1/chat/completions", {
   method: "POST",
   body: JSON.stringify({ model: "gpt-4o-mini" }),
 });
-// give async export a tick
-await new Promise(r => setTimeout(r, 50));
+await flushMoleSpans(2000);
 console.log(JSON.stringify(llmSpans));
 `
     );

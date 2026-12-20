@@ -894,6 +894,47 @@ export class MoleDb {
     return { deletedTraces: Number(del.changes) };
   }
 
+  /** Approximate on-disk size of the SQLite file in bytes. */
+  dbFileSizeBytes(): number {
+    try {
+      return fs.statSync(this.path).size;
+    } catch {
+      return 0;
+    }
+  }
+
+  /**
+   * Prune oldest traces until DB file is under maxMb (default 250).
+   * Deletes in batches of oldest traces by start_time_ns.
+   */
+  pruneToMaxSizeMb(maxMb = 250): { deletedTraces: number; sizeBytes: number } {
+    const maxBytes = Math.max(1, maxMb) * 1024 * 1024;
+    let deleted = 0;
+    let guard = 0;
+    while (this.dbFileSizeBytes() > maxBytes && guard < 50) {
+      guard++;
+      const oldest = this
+        .prepare(
+          `SELECT trace_id FROM traces ORDER BY start_time_ns ASC LIMIT 25`
+        )
+        .all() as unknown as Array<{ trace_id: string }>;
+      if (!oldest.length) break;
+      const del = this.prepare("DELETE FROM traces WHERE trace_id = ?");
+      this.withTransaction(() => {
+        for (const row of oldest) {
+          del.run(row.trace_id);
+          deleted += 1;
+        }
+      });
+      try {
+        this.db.exec("PRAGMA incremental_vacuum(100);");
+      } catch {
+        /* ignore */
+      }
+    }
+    return { deletedTraces: deleted, sizeBytes: this.dbFileSizeBytes() };
+  }
+
   // --- triggers / insights / repo scans ---
 
   listTriggers(): TriggerRow[] {
