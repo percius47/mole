@@ -77,9 +77,10 @@ export const api = {
   health: () => request<{ ok: boolean; traces: number; spans: number; authRequired: boolean }>("/health"),
 
   listTraces: (params: Record<string, string | number | undefined>) =>
-    request<{ items: import("./types").TraceRow[]; nextCursor: number | null }>(
-      `/api/traces${qs(params)}`
-    ),
+    request<{
+      items: import("./types").TraceSearchHit[];
+      nextCursor: number | null;
+    }>(`/api/traces${qs(params)}`),
 
   getTrace: (traceId: string) =>
     request<{ trace: import("./types").TraceRow; spans: import("./types").SpanRow[] }>(

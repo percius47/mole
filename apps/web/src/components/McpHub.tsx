@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { MoleCharacter } from "@mole/design-system";
-import type { InsightRow, RepoProfile, TriggerRow } from "../types";
+import type { InsightRow, RepoProfile, TriggerRow, TriggerRunRow } from "../types";
 
 const MCP_TOOLS = [
   "list_traces",
@@ -111,6 +111,8 @@ export function McpHub(props: {
   busyTest: boolean;
   triggers: TriggerRow[];
   insights: InsightRow[];
+  triggerRuns: TriggerRunRow[];
+  onOpenAlert: (traceId: string | null, spanId: string | null) => void;
   onToggleTrigger: (id: string, enabled: boolean) => void;
   onRunTrigger: (id: string) => void;
   onPatchWebhook: (id: string, url: string) => void;
@@ -321,16 +323,82 @@ export function McpHub(props: {
           </div>
           <div>
             <h4>Recent insights</h4>
-            {props.insights.length === 0 && <p className="muted">No insights yet.</p>}
-            {props.insights.map((i) => (
-              <div key={i.id} className="list-item">
-                <header>
-                  <strong>{i.title}</strong>
-                  <span className={`badge ${i.severity}`}>{i.severity}</span>
-                </header>
-                <div className="muted">{i.body}</div>
-              </div>
-            ))}
+            {props.triggerRuns.length === 0 && props.insights.length === 0 && (
+              <p className="muted">No insights yet.</p>
+            )}
+            {props.triggerRuns.map((run) => {
+              const traceId = run.traceId ?? run.trace_id;
+              const spanId = run.spanId ?? run.span_id;
+              const createdAt = run.createdAt ?? run.fired_at;
+              const title =
+                run.trigger_name ??
+                props.triggers.find((t) => t.id === run.trigger_id)?.name ??
+                run.trigger_id;
+              const clickable = Boolean(traceId);
+              return (
+                <button
+                  key={run.id}
+                  type="button"
+                  className={`list-item alert-row${clickable ? " clickable" : ""}`}
+                  disabled={!clickable}
+                  onClick={() => {
+                    if (traceId) props.onOpenAlert(traceId, spanId);
+                  }}
+                  title={
+                    clickable
+                      ? `Open trace ${traceId}${spanId ? ` · span ${spanId}` : ""}`
+                      : undefined
+                  }
+                >
+                  <header>
+                    <strong>{title}</strong>
+                    <span className={`badge ${run.status === "error" ? "error" : run.status === "skipped" ? "warn" : ""}`}>
+                      {run.status}
+                    </span>
+                  </header>
+                  <div className="muted mono alert-meta">
+                    {createdAt}
+                    {traceId ? ` · trace ${traceId}` : ""}
+                    {spanId ? ` · span ${spanId}` : ""}
+                  </div>
+                  {run.output_json && (
+                    <div className="muted alert-body">
+                      {(() => {
+                        try {
+                          const out = JSON.parse(run.output_json) as { message?: string };
+                          return out.message ?? run.output_json.slice(0, 180);
+                        } catch {
+                          return run.output_json.slice(0, 180);
+                        }
+                      })()}
+                    </div>
+                  )}
+                </button>
+              );
+            })}
+            {props.triggerRuns.length === 0 &&
+              props.insights.map((i) => (
+                <button
+                  key={i.id}
+                  type="button"
+                  className={`list-item alert-row${i.trace_id ? " clickable" : ""}`}
+                  disabled={!i.trace_id}
+                  onClick={() => {
+                    if (i.trace_id) props.onOpenAlert(i.trace_id, i.span_id);
+                  }}
+                >
+                  <header>
+                    <strong>{i.title}</strong>
+                    <span className={`badge ${i.severity}`}>{i.severity}</span>
+                  </header>
+                  <div className="muted mono alert-meta">
+                    {i.created_at}
+                    {i.trace_id ? ` · trace ${i.trace_id}` : ""}
+                    {i.span_id ? ` · span ${i.span_id}` : ""}
+                  </div>
+                  <div className="muted alert-body">{i.body}</div>
+                </button>
+              ))}
           </div>
         </div>
       </div>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import {
   formatMs,
@@ -9,18 +9,10 @@ import {
 } from "../format";
 import { extractDocuments, extractMessages, extractToolArgs, spanAttrs, spanEvents } from "../spanParse";
 import type { AnnotationRow, DiagnoseResult, SpanRow } from "../types";
+import { CopyButton } from "./CopyButton";
+import { PayloadView } from "./PayloadView";
 
-const TABS = [
-  { id: "io", label: "Messages / IO" },
-  { id: "tool", label: "Tool" },
-  { id: "docs", label: "Docs" },
-  { id: "metrics", label: "Latency / Cost" },
-  { id: "events", label: "Events" },
-  { id: "raw", label: "Attributes" },
-  { id: "notes", label: "Notes" },
-] as const;
-
-type TabId = (typeof TABS)[number]["id"];
+type TabId = "io" | "tool" | "docs" | "metrics" | "events" | "raw" | "notes";
 
 export function SpanInspector(props: { span: SpanRow | null }) {
   const [tab, setTab] = useState<TabId>("io");
@@ -46,21 +38,38 @@ export function SpanInspector(props: { span: SpanRow | null }) {
       .catch(() => setNotes([]));
   }, [props.span?.span_id]);
 
-  if (!props.span) {
+  const span = props.span;
+  const messages = useMemo(
+    () => (span ? extractMessages(span) : { input: [], output: [] }),
+    [span]
+  );
+  const tool = useMemo(() => (span ? extractToolArgs(span) : { name: null, input: {}, output: {} }), [span]);
+  const docs = useMemo(() => (span ? extractDocuments(span) : []), [span]);
+  const events = useMemo(() => (span ? spanEvents(span) : []), [span]);
+  const attrs = useMemo(() => (span ? spanAttrs(span) : {}), [span]);
+  const errorMessage = span ? resolveSpanErrorMessage(span) : null;
+  const attrsJson = useMemo(() => prettyJson(attrs), [attrs]);
+
+  const tabs = useMemo(() => {
+    const toolLabel = tool.name ? `Tool: ${tool.name}` : "Tool";
+    return [
+      { id: "io" as const, label: "Messages / IO" },
+      { id: "tool" as const, label: toolLabel },
+      { id: "docs" as const, label: "Docs" },
+      { id: "metrics" as const, label: "Latency / Cost" },
+      { id: "events" as const, label: "Events" },
+      { id: "raw" as const, label: "Attributes" },
+      { id: "notes" as const, label: "Notes" },
+    ];
+  }, [tool.name]);
+
+  if (!span) {
     return (
       <div className="inspector empty-inspector">
         <p>Select a span in the waterfall or graph. Use j / k to walk the tree.</p>
       </div>
     );
   }
-
-  const span = props.span;
-  const messages = extractMessages(span);
-  const tool = extractToolArgs(span);
-  const docs = extractDocuments(span);
-  const events = spanEvents(span);
-  const attrs = spanAttrs(span);
-  const errorMessage = resolveSpanErrorMessage(span);
 
   const saveNote = async () => {
     setBusy(true);
@@ -96,15 +105,23 @@ export function SpanInspector(props: { span: SpanRow | null }) {
     }
   };
 
+  const ioMessages = [...messages.input, ...messages.output];
+
   return (
     <div className="inspector">
       <header className="inspector-head">
         <div>
           <div className="muted mono">{span.span_kind}</div>
           <h3>{span.name}</h3>
-          <div className="muted">
-            {span.status_code}
-            {span.status_message ? ` · ${span.status_message}` : ""} · {formatMs(span.duration_ms)}
+          <div className="muted inspector-ids">
+            <span>
+              {span.status_code}
+              {span.status_message ? ` · ${span.status_message}` : ""} · {formatMs(span.duration_ms)}
+            </span>
+            <span className="mono id-with-copy">
+              span {span.span_id}
+              <CopyButton text={span.span_id} label="Copy span" />
+            </span>
           </div>
         </div>
         <button className="btn amber" disabled={busy} onClick={() => void digDeeper()}>
@@ -141,7 +158,7 @@ export function SpanInspector(props: { span: SpanRow | null }) {
         </div>
       )}
       <div className="tabs burrow-tabs" role="tablist">
-        {TABS.map((t) => (
+        {tabs.map((t) => (
           <button
             key={t.id}
             type="button"
@@ -157,33 +174,17 @@ export function SpanInspector(props: { span: SpanRow | null }) {
       <div className="tab-body">
         {tab === "io" && (
           <div className="msg-list io-payload">
-            {[...messages.input, ...messages.output].map((m, i) => (
-              <article key={i} className="msg">
-                <div className="msg-role">{m.role}</div>
-                <pre className="io-pre">{m.content}</pre>
+            {ioMessages.map((m, i) => (
+              <article key={`${m.role}-${i}`} className="msg">
+                <div className="msg-role-row">
+                  <div className="msg-role">{m.role}</div>
+                </div>
+                <PayloadView content={m.content} />
               </article>
             ))}
-            {(span.input_preview || span.output_preview) && (
-              <>
-                {span.input_preview && (
-                  <article className="msg">
-                    <div className="msg-role">input</div>
-                    <pre className="io-pre">{span.input_preview}</pre>
-                  </article>
-                )}
-                {span.output_preview && (
-                  <article className="msg">
-                    <div className="msg-role">output</div>
-                    <pre className="io-pre">{span.output_preview}</pre>
-                  </article>
-                )}
-              </>
+            {ioMessages.length === 0 && (
+              <p className="muted">No message payloads on this span.</p>
             )}
-            {messages.input.length + messages.output.length === 0 &&
-              !span.input_preview &&
-              !span.output_preview && (
-                <p className="muted">No message payloads on this span.</p>
-              )}
           </div>
         )}
         {tab === "tool" && (
@@ -193,9 +194,9 @@ export function SpanInspector(props: { span: SpanRow | null }) {
               <strong>{tool.name ?? "—"}</strong>
             </div>
             <div className="muted">Arguments</div>
-            <pre className="json">{prettyJson(tool.input ?? {})}</pre>
+            <PayloadView content={prettyJson(tool.input ?? {})} className="json payload-pre" />
             <div className="muted">Output</div>
-            <pre className="json">{prettyJson(tool.output ?? {})}</pre>
+            <PayloadView content={prettyJson(tool.output ?? {})} className="json payload-pre" />
           </div>
         )}
         {tab === "docs" && (
@@ -227,12 +228,19 @@ export function SpanInspector(props: { span: SpanRow | null }) {
             {events.map((ev, i) => (
               <article key={i} className="event">
                 <strong>{ev.name ?? "event"}</strong>
-                <pre className="json">{prettyJson(ev.attributes ?? {})}</pre>
+                <PayloadView content={prettyJson(ev.attributes ?? {})} className="json payload-pre" />
               </article>
             ))}
           </div>
         )}
-        {tab === "raw" && <pre className="json">{prettyJson(attrs)}</pre>}
+        {tab === "raw" && (
+          <div>
+            <div className="payload-view-actions">
+              <CopyButton text={attrsJson} label="Copy JSON" />
+            </div>
+            <PayloadView content={attrsJson} showCopy={false} className="json payload-pre" />
+          </div>
+        )}
         {tab === "notes" && (
           <div>
             <div className="note-form">

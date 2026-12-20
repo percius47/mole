@@ -103,7 +103,7 @@ export async function startMoleServer(config: ServerConfig): Promise<MoleServer>
     return c.json({
       ok: h.ok,
       service: "mole",
-      version: "1.1.0",
+      version: "1.1.1",
       dbPath: db.path,
       traces: h.traces,
       spans: h.spans,

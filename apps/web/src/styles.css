@@ -344,6 +344,97 @@ a { color: var(--amber); }
 }
 .modal-item.active, .modal-item:hover { background: rgba(232,155,60,0.1); }
 
+.search-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.search-result-item { margin: 0; padding: 0; list-style: none; }
+.search-result-btn {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  align-items: flex-start;
+  cursor: pointer;
+}
+.search-result-main {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+}
+.search-match {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--amber);
+}
+.search-meta {
+  display: grid;
+  gap: 0.15rem;
+  justify-items: end;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  flex-shrink: 0;
+}
+.search-empty { padding: 1rem; list-style: none; }
+
+.id-with-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+.copy-btn {
+  font-size: 0.72rem;
+  padding: 0.15rem 0.45rem;
+}
+.inspector-ids {
+  display: grid;
+  gap: 0.25rem;
+}
+.msg-role-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+.payload-view { position: relative; min-width: 0; }
+.payload-view-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 0.25rem;
+}
+.payload-pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.redacted-pill {
+  display: inline;
+  padding: 0.05rem 0.35rem;
+  margin: 0 0.1rem;
+  border-radius: 999px;
+  background: rgba(217, 107, 67, 0.22);
+  border: 1px solid rgba(217, 107, 67, 0.45);
+  color: #f0b48a;
+  font-size: 0.85em;
+}
+.alert-row {
+  display: block;
+  width: 100%;
+  text-align: left;
+  color: inherit;
+  cursor: default;
+  font: inherit;
+}
+.alert-row.clickable { cursor: pointer; }
+.alert-row.clickable:hover {
+  border-color: rgba(232, 155, 60, 0.45);
+  background: rgba(232, 155, 60, 0.08);
+}
+.alert-meta { font-size: 0.72rem; margin-top: 0.25rem; }
+.alert-body { margin-top: 0.35rem; font-size: 0.85rem; }
+
 .split-detail {
   display: grid; grid-template-columns: 1.15fr 0.95fr; gap: 1rem;
 }

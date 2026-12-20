@@ -32,11 +32,20 @@ export interface AppliedPatch {
   profile: RepoProfile;
 }
 
+/** Exact `.gitignore` lines `mole init` appended (so `mole undo` can remove them). */
+export interface GitignoreEditRecord {
+  /** Absolute path to the `.gitignore` file that was modified. */
+  path: string;
+  /** Lines that were newly added (e.g. `.mole/`, `.mole-backup/`). */
+  addedLines: string[];
+}
+
 export interface MoleBackupMeta {
   version: 1;
   createdAt: string;
   repoPath: string;
   files: AppliedFileRecord[];
+  gitignore?: GitignoreEditRecord | null;
 }
 
 function isGitRepo(repoPath: string): boolean {
@@ -103,8 +112,9 @@ function ignoresMoleEntry(lines: string[], entry: string): boolean {
  * Ensure `.mole/` and `.mole-backup/` are ignored.
  * Prefers the nearest git root's `.gitignore` (so `mole init apps/api` updates
  * the monorepo root). Falls back to the target directory's `.gitignore`.
+ * Returns the edit record (path + lines actually added) or null if unchanged.
  */
-export function ensureMoleGitignore(targetPath: string): boolean {
+export function ensureMoleGitignore(targetPath: string): GitignoreEditRecord | null {
   const abs = path.resolve(targetPath);
   const gitRoot = findGitRoot(abs);
   const giDir = gitRoot ?? abs;
@@ -114,23 +124,45 @@ export function ensureMoleGitignore(targetPath: string): boolean {
     // when it already exists.
     if (gitRoot) {
       // Git repo but missing .gitignore — create one at the root.
-      fs.writeFileSync(gi, `${GITIGNORE_ENTRIES.join("\n")}\n`, "utf8");
-      return true;
+      const addedLines = [...GITIGNORE_ENTRIES];
+      fs.writeFileSync(gi, `${addedLines.join("\n")}\n`, "utf8");
+      return { path: gi, addedLines };
     }
     const local = path.join(abs, ".gitignore");
-    if (!fs.existsSync(local)) return false;
+    if (!fs.existsSync(local)) return null;
     return appendGitignoreEntries(local);
   }
   return appendGitignoreEntries(gi);
 }
 
-function appendGitignoreEntries(giPath: string): boolean {
+function appendGitignoreEntries(giPath: string): GitignoreEditRecord | null {
   const text = fs.readFileSync(giPath, "utf8");
   const lines = text.split(/\r?\n/).map((l) => l.trim());
   const missing = GITIGNORE_ENTRIES.filter((e) => !ignoresMoleEntry(lines, e));
-  if (!missing.length) return false;
+  if (!missing.length) return null;
   const suffix = text.endsWith("\n") || text.length === 0 ? "" : "\n";
   fs.writeFileSync(giPath, `${text}${suffix}${missing.join("\n")}\n`, "utf8");
+  return { path: giPath, addedLines: missing.map(String) };
+}
+
+/** Remove exact lines previously added by mole init from a `.gitignore`. */
+export function revertMoleGitignore(edit: GitignoreEditRecord | null | undefined): boolean {
+  if (!edit?.path || !edit.addedLines?.length) return false;
+  if (!fs.existsSync(edit.path)) return false;
+  const text = fs.readFileSync(edit.path, "utf8");
+  const remove = new Set(edit.addedLines.map((l) => l.trim()).filter(Boolean));
+  const nextLines = text.split(/\r?\n/).filter((line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return true;
+    return !remove.has(trimmed);
+  });
+  // Drop trailing empty lines introduced by filtering, keep a single trailing newline.
+  while (nextLines.length && nextLines[nextLines.length - 1] === "") {
+    nextLines.pop();
+  }
+  const next = nextLines.length ? `${nextLines.join("\n")}\n` : "";
+  if (next === text) return false;
+  fs.writeFileSync(edit.path, next, "utf8");
   return true;
 }
 
@@ -140,7 +172,8 @@ function backupDir(repoPath: string): string {
 
 export function writeMoleBackup(
   repoPath: string,
-  files: AppliedFileRecord[]
+  files: AppliedFileRecord[],
+  gitignore?: GitignoreEditRecord | null
 ): void {
   const dir = backupDir(repoPath);
   fs.mkdirSync(dir, { recursive: true });
@@ -159,6 +192,7 @@ export function writeMoleBackup(
     createdAt: new Date().toISOString(),
     repoPath,
     files,
+    gitignore: gitignore ?? null,
   };
   fs.writeFileSync(
     path.join(dir, "meta.json"),
@@ -256,8 +290,9 @@ export function applyInstrumentation(
     });
   }
 
-  writeMoleBackup(preview.profile.repoPath, applied);
-  ensureMoleGitignore(preview.profile.repoPath);
+  // Record gitignore edits in backup meta BEFORE writing backup so undo can revert them.
+  const gitignore = ensureMoleGitignore(preview.profile.repoPath);
+  writeMoleBackup(preview.profile.repoPath, applied, gitignore);
 
   return {
     repoPath: preview.profile.repoPath,
@@ -279,7 +314,9 @@ export class UndoBlockedError extends Error {
 
 export function undoInstrumentation(
   repoPath: string,
-  patchRecord: AppliedPatch | { files: AppliedFileRecord[] },
+  patchRecord:
+    | AppliedPatch
+    | { files: AppliedFileRecord[]; gitignore?: GitignoreEditRecord | null },
   opts: { force?: boolean } = {}
 ): void {
   const abs = path.resolve(repoPath);
@@ -313,6 +350,13 @@ export function undoInstrumentation(
       fs.writeFileSync(full, f.previous, "utf8");
     }
   }
+
+  // Revert exact .gitignore lines recorded during init (if any).
+  const gitignore =
+    "gitignore" in patchRecord
+      ? patchRecord.gitignore
+      : readMoleBackup(abs)?.gitignore;
+  revertMoleGitignore(gitignore ?? null);
 
   // Remove backup dir after successful undo
   try {
