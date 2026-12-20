@@ -75,17 +75,62 @@ export function sha256Text(content: string): string {
   return createHash("sha256").update(content, "utf8").digest("hex");
 }
 
-/** Ensure `.mole/` is listed in `.gitignore` when a gitignore exists. */
-export function ensureMoleGitignore(repoPath: string): boolean {
-  const gi = path.join(repoPath, ".gitignore");
-  if (!fs.existsSync(gi)) return false;
-  const text = fs.readFileSync(gi, "utf8");
-  const lines = text.split(/\r?\n/).map((l) => l.trim());
-  if (lines.some((l) => l === ".mole/" || l === ".mole" || l === "**/.mole/")) {
-    return false;
+/** Walk up from `start` to find the nearest directory containing `.git`. */
+export function findGitRoot(start: string): string | null {
+  let cur = path.resolve(start);
+  for (;;) {
+    if (fs.existsSync(path.join(cur, ".git"))) return cur;
+    const parent = path.dirname(cur);
+    if (parent === cur) return null;
+    cur = parent;
   }
+}
+
+const GITIGNORE_ENTRIES = [".mole/", ".mole-backup/"] as const;
+
+function ignoresMoleEntry(lines: string[], entry: string): boolean {
+  const bare = entry.replace(/\/$/, "");
+  return lines.some(
+    (l) =>
+      l === entry ||
+      l === bare ||
+      l === `**/${entry}` ||
+      l === `**/${bare}`
+  );
+}
+
+/**
+ * Ensure `.mole/` and `.mole-backup/` are ignored.
+ * Prefers the nearest git root's `.gitignore` (so `mole init apps/api` updates
+ * the monorepo root). Falls back to the target directory's `.gitignore`.
+ */
+export function ensureMoleGitignore(targetPath: string): boolean {
+  const abs = path.resolve(targetPath);
+  const gitRoot = findGitRoot(abs);
+  const giDir = gitRoot ?? abs;
+  const gi = path.join(giDir, ".gitignore");
+  if (!fs.existsSync(gi)) {
+    // Not in a git repo (or no gitignore at root): only touch target .gitignore
+    // when it already exists.
+    if (gitRoot) {
+      // Git repo but missing .gitignore — create one at the root.
+      fs.writeFileSync(gi, `${GITIGNORE_ENTRIES.join("\n")}\n`, "utf8");
+      return true;
+    }
+    const local = path.join(abs, ".gitignore");
+    if (!fs.existsSync(local)) return false;
+    return appendGitignoreEntries(local);
+  }
+  return appendGitignoreEntries(gi);
+}
+
+function appendGitignoreEntries(giPath: string): boolean {
+  const text = fs.readFileSync(giPath, "utf8");
+  const lines = text.split(/\r?\n/).map((l) => l.trim());
+  const missing = GITIGNORE_ENTRIES.filter((e) => !ignoresMoleEntry(lines, e));
+  if (!missing.length) return false;
   const suffix = text.endsWith("\n") || text.length === 0 ? "" : "\n";
-  fs.writeFileSync(gi, `${text}${suffix}.mole/\n`, "utf8");
+  fs.writeFileSync(giPath, `${text}${suffix}${missing.join("\n")}\n`, "utf8");
   return true;
 }
 

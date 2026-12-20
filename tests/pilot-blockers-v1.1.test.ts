@@ -11,6 +11,8 @@ import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   applyInstrumentation,
+  ensureMoleGitignore,
+  findGitRoot,
   previewInstrumentation,
   UndoBlockedError,
   undoInstrumentation,
@@ -25,9 +27,11 @@ import {
 } from "../src/agent/redact.js";
 import { evaluateTriggersForSpans } from "../src/agent/triggers.js";
 import { callMcpTool } from "../src/mcp/tools.js";
+import { startMoleServer, type MoleServer } from "../src/server/app.js";
 import { MoleDb } from "../src/server/db.js";
 import { EventBus } from "../src/server/sse.js";
 import type { NormalizedSpan } from "../src/shared/types.js";
+import { execSync } from "node:child_process";
 
 const require = createRequire(import.meta.url);
 const TSX_LOADER = pathToFileURL(require.resolve("tsx/esm")).href;
@@ -534,5 +538,126 @@ describe("P1: undo safety + --force", () => {
       original
     );
     expect(fs.existsSync(path.join(dir, "src/mole_tracing.ts"))).toBe(false);
+  });
+});
+
+describe("P0 follow-up: gitignore walk-up for monorepo init", () => {
+  it("mole init apps/api updates root .gitignore with .mole/ and .mole-backup/", () => {
+    const root = tmpDir("mole-gi-mono-");
+    execSync("git init", { cwd: root, stdio: "pipe" });
+    fs.writeFileSync(path.join(root, ".gitignore"), "node_modules/\n");
+    fs.writeFileSync(
+      path.join(root, "package.json"),
+      JSON.stringify({ name: "mono", private: true, workspaces: ["apps/*"] })
+    );
+    const api = path.join(root, "apps/api");
+    fs.mkdirSync(path.join(api, "src"), { recursive: true });
+    fs.writeFileSync(
+      path.join(api, "package.json"),
+      JSON.stringify({
+        name: "api",
+        main: "src/main.ts",
+        dependencies: { openai: "^4" },
+      })
+    );
+    fs.writeFileSync(
+      path.join(api, "src/main.ts"),
+      `export async function main() { return 1; }\n`
+    );
+    // No .gitignore inside apps/api
+    expect(fs.existsSync(path.join(api, ".gitignore"))).toBe(false);
+    expect(findGitRoot(api)).toBe(root);
+
+    applyInstrumentation(api, { mode: "selective", entry: "src/main.ts" });
+
+    const gi = fs.readFileSync(path.join(root, ".gitignore"), "utf8");
+    expect(gi).toContain(".mole/");
+    expect(gi).toContain(".mole-backup/");
+    expect(fs.existsSync(path.join(api, ".gitignore"))).toBe(false);
+
+    // Idempotent
+    expect(ensureMoleGitignore(api)).toBe(false);
+  });
+});
+
+describe("P0 follow-up: tool_loop fires on first batch ingest", () => {
+  it("fires tool_loop when 5 repeated tool spans arrive in one ingest", async () => {
+    const servers: MoleServer[] = [];
+    cleanups.push(async () => {
+      while (servers.length) await servers.pop()!.close();
+    });
+
+    const dbPath = path.join(os.tmpdir(), `mole-tool-loop-${Date.now()}.db`);
+    const server = await startMoleServer({
+      host: "127.0.0.1",
+      port: 0,
+      dbPath,
+      retentionDays: null,
+      corsOrigin: null,
+      apiKey: null,
+      uiDir: null,
+      openBrowser: false,
+    });
+    servers.push(server);
+    cleanups.push(() => {
+      try {
+        fs.unlinkSync(dbPath);
+      } catch {
+        /* ignore */
+      }
+    });
+
+    // Isolate: only tool_loop enabled
+    server.db.db.exec("DELETE FROM triggers; DELETE FROM trigger_runs; DELETE FROM insights;");
+    server.db.createTrigger({
+      name: "Tool call loop",
+      match: { rule: "tool_loop", threshold: 4 },
+      actionType: "notify_ui",
+      cooldownSec: 60,
+    });
+
+    const now = Date.now() * 1e6;
+    const traceId = "dddddddddddddddddddddddddddddddd";
+    const spans = Array.from({ length: 5 }, (_, i) => ({
+      traceId,
+      spanId: `eeeeeeeeeeeeeee${i}`,
+      name: "tool.search_knowledge",
+      kind: 1,
+      startTimeUnixNano: String(now + i * 1e6),
+      endTimeUnixNano: String(now + i * 1e6 + 5e6),
+      attributes: [
+        { key: "openinference.span.kind", value: { stringValue: "tool" } },
+      ],
+      status: { code: 1 },
+    }));
+
+    const res = await fetch(`${server.url}/v1/traces`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        resourceSpans: [
+          {
+            resource: {
+              attributes: [
+                { key: "service.name", value: { stringValue: "loop-test" } },
+                {
+                  key: "deployment.environment",
+                  value: { stringValue: "dev" },
+                },
+              ],
+            },
+            scopeSpans: [{ spans }],
+          },
+        ],
+      }),
+    });
+    expect(res.ok).toBe(true);
+
+    const runs = server.db.listTriggerRuns();
+    const okRuns = runs.filter((r) => r.status === "ok");
+    expect(okRuns.length).toBeGreaterThanOrEqual(1);
+    expect(server.db.countToolCallsInTrace(traceId, "tool.search_knowledge")).toBe(
+      5
+    );
   });
 });

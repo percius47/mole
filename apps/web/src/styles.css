@@ -257,8 +257,42 @@ a { color: var(--amber); }
 .msg {
   border: 1px solid var(--line); border-radius: 10px; padding: 0.65rem 0.75rem; margin-bottom: 0.5rem;
   background: rgba(0,0,0,0.18);
+  min-width: 0;
 }
 .msg-role { font-family: var(--font-mono); font-size: 0.72rem; color: var(--amber); margin-bottom: 0.25rem; }
+.io-payload, .io-pre, .msg pre, .tab-body pre, .json {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  max-width: 100%;
+}
+.io-pre {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+}
+.banner {
+  border-radius: 10px;
+  padding: 0.65rem 0.85rem;
+  margin: 0.5rem 0 0.75rem;
+  border: 1px solid var(--line);
+  background: rgba(0, 0, 0, 0.2);
+}
+.banner.error, .span-error-banner {
+  border-color: rgba(217, 78, 78, 0.55);
+  background: rgba(217, 78, 78, 0.14);
+  color: #f5c4c4;
+  display: grid;
+  gap: 0.35rem;
+}
+.span-error-text {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
 .pre-block {
   font-family: var(--font-mono); font-size: 0.78rem; white-space: pre-wrap; word-break: break-word;
   background: rgba(0,0,0,0.28); border-radius: 10px; padding: 0.75rem; max-height: 320px; overflow: auto;

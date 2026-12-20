@@ -55,6 +55,39 @@ export function prettyJson(value: unknown): string {
   }
 }
 
+/** Compact display for short padded hex IDs: `abcd…ef012345` (or last 8 if very short). */
+export function formatTraceIdShort(id: string): string {
+  if (!id) return "—";
+  if (id.length <= 12) return id.length <= 8 ? id : `…${id.slice(-8)}`;
+  return `${id.slice(0, 4)}…${id.slice(-6)}`;
+}
+
+/** Resolve a human-readable error from span status / attributes. */
+export function resolveSpanErrorMessage(span: {
+  status_message?: string | null;
+  attributes_json?: string;
+}): string | null {
+  if (span.status_message && span.status_message.trim()) {
+    return span.status_message;
+  }
+  let attrs: Record<string, unknown> = {};
+  try {
+    attrs = JSON.parse(span.attributes_json ?? "{}") as Record<string, unknown>;
+  } catch {
+    attrs = {};
+  }
+  for (const key of [
+    "error.message",
+    "exception.message",
+    "status_message",
+    "otel.status_description",
+  ]) {
+    const v = attrs[key];
+    if (typeof v === "string" && v.trim()) return v;
+  }
+  return null;
+}
+
 export function tryParse(value: unknown): unknown {
   if (typeof value !== "string") return value;
   const t = value.trim();

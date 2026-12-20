@@ -75,7 +75,8 @@ export function App() {
     setDetailSpans(data.spans);
     setSelectedSpanId((prev) => {
       if (prev && data.spans.some((s) => s.span_id === prev)) return prev;
-      return data.spans[0]?.span_id ?? null;
+      const firstError = data.spans.find((s) => s.status_code === "error");
+      return firstError?.span_id ?? data.spans[0]?.span_id ?? null;
     });
   }, []);
 

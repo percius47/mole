@@ -337,12 +337,13 @@ export function createIngestHandler(db: MoleDb, bus: EventBus) {
         normalizeOtlpExport(payload, db.getCostModels())
       );
       if (!spans.length) return c.json({});
-      // Evaluate triggers on originals so pii_secret still fires, then redact for storage.
-      await evaluateTriggersForSpans(db, spans, bus);
+      // Redact for storage, insert first so tool_loop / error_burst see the batch,
+      // then evaluate triggers on originals so pii_secret still matches raw secrets.
       const toStore = isRedactionEnabled()
         ? spans.map((s) => redactSpanForStorage(s).span)
         : spans;
       const result = db.ingestSpans(toStore);
+      await evaluateTriggersForSpans(db, spans, bus);
       try {
         db.pruneToMaxSizeMb(
           Number(process.env.MOLE_MAX_DB_MB ?? 250) || 250
