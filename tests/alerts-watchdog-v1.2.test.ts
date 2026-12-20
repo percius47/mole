@@ -19,6 +19,7 @@ import {
   redactAlertMessage,
   sendAlert,
 } from "../src/agent/notifiers.js";
+import { redactSecrets } from "../src/agent/redact.js";
 import {
   evaluateTriggersForSpans,
   setTriggerAlertsRuntime,
@@ -410,6 +411,43 @@ describe("notifiers: mock HTTP + redaction + retries", () => {
     expect(redacted.details[0]).toContain("[REDACTED:phone]");
   });
 
+  it("redacts Indian +91 phone numbers in outbound alerts", async () => {
+    const spaced = redactSecrets("Call +91 98765 43210 now");
+    expect(spaced.text).toContain("[REDACTED:phone]");
+    expect(spaced.text).not.toContain("98765");
+    expect(spaced.kinds).toContain("phone");
+
+    const compact = redactSecrets("WhatsApp +919876543210 please");
+    expect(compact.text).toContain("[REDACTED:phone]");
+    expect(compact.text).not.toContain("919876543210");
+    expect(compact.kinds).toContain("phone");
+
+    // No false positives on ISO timestamps / hex trace ids / short numbers.
+    expect(redactSecrets("2020-01-01T00:00:00.000Z").kinds).not.toContain("phone");
+    expect(
+      redactSecrets("trace abcdef0123456789abcdef0123456789").kinds
+    ).not.toContain("phone");
+    expect(redactSecrets("code +91").kinds).not.toContain("phone");
+
+    const mock = await mockHttpServer((_req, res) => {
+      res.writeHead(200);
+      res.end("ok");
+    });
+    const msg = buildTestAlertMessage("ops-slack");
+    msg.summary = "On-call +91 98765 43210 / backup +919876543210";
+    const result = await sendAlert(
+      "ops-slack",
+      { type: "slack", webhookUrl: mock.url },
+      msg,
+      { maxRetries: 0 }
+    );
+    expect(result.ok).toBe(true);
+    const body = JSON.parse(mock.requests[0]!.body);
+    expect(body.text).toContain("[REDACTED:phone]");
+    expect(body.text).not.toContain("98765");
+    expect(body.text).not.toContain("919876543210");
+  });
+
   it("dry-run returns payload without HTTP", async () => {
     const result = await sendAlert(
       "ops-slack",
@@ -579,6 +617,7 @@ describe("watchdog http_health + span_silence", () => {
       lastError: null,
       lastAlertAt: null,
       wasDown: false,
+      failureAlertSent: false,
     });
 
     let st = await watchdog.probeHttp(monitor);
@@ -654,6 +693,7 @@ describe("watchdog http_health + span_silence", () => {
       lastAlertAt: null,
       wasSilent: false,
       lastSeenNs: null,
+      failureAlertSent: false,
     });
 
     const monitor = cfg.monitors[0]!;
@@ -676,6 +716,168 @@ describe("watchdog http_health + span_silence", () => {
     expect(alertMock.requests.length).toBe(2);
     expect(JSON.parse(alertMock.requests[1]!.body).text).toMatch(/resumed|recover/i);
 
+    watchdog.stop();
+  });
+
+  it("http_health recovery fires under cooldownSec: 300", async () => {
+    let healthy = true;
+    const mock = await mockHttpServer((_req, res) => {
+      res.writeHead(healthy ? 200 : 503);
+      res.end(healthy ? "ok" : "down");
+    });
+    const alertMock = await mockHttpServer((_req, res) => {
+      res.writeHead(200);
+      res.end("ok");
+    });
+    const db = tmpDb();
+    const bus = new EventBus();
+    const cfg = parseAlertsConfig({
+      channels: {
+        slack: { type: "slack", webhookUrl: alertMock.url },
+      },
+      monitors: [
+        {
+          type: "http_health",
+          id: "api",
+          name: "API",
+          url: mock.url,
+          intervalSec: 3600,
+          consecutiveFailures: 1,
+          cooldownSec: 300,
+          channels: ["slack"],
+          notifyRecovery: true,
+        },
+      ],
+    });
+    const watchdog = new Watchdog({
+      db,
+      bus,
+      config: cfg,
+      sendOpts: { maxRetries: 0, sleep: async () => undefined },
+    });
+    const monitor = cfg.monitors[0]!;
+    if (monitor.type !== "http_health") throw new Error("expected http_health");
+
+    healthy = false;
+    await watchdog.probeHttp(monitor);
+    expect(alertMock.requests.length).toBe(1);
+    expect(JSON.parse(alertMock.requests[0]!.body).text).toMatch(/down/i);
+
+    // Recover immediately — well inside the 300s failure cooldown.
+    healthy = true;
+    await watchdog.probeHttp(monitor);
+    expect(alertMock.requests.length).toBe(2);
+    expect(JSON.parse(alertMock.requests[1]!.body).text).toMatch(/recover/i);
+    expect(db.listInsights().map((i) => i.kind)).toEqual(
+      expect.arrayContaining(["watchdog:down", "watchdog:recovery"])
+    );
+    watchdog.stop();
+  });
+
+  it("span_silence recovery fires under cooldownSec: 300", async () => {
+    const alertMock = await mockHttpServer((_req, res) => {
+      res.writeHead(200);
+      res.end("ok");
+    });
+    const db = tmpDb();
+    const bus = new EventBus();
+    const cfg = parseAlertsConfig({
+      channels: {
+        slack: { type: "slack", webhookUrl: alertMock.url },
+      },
+      monitors: [
+        {
+          type: "span_silence",
+          id: "silence",
+          name: "Silence",
+          serviceName: "agent-svc",
+          environment: "prod",
+          maxSilenceSec: 1,
+          checkIntervalSec: 3600,
+          cooldownSec: 300,
+          channels: ["slack"],
+          notifyRecovery: true,
+        },
+      ],
+    });
+    let now = Date.now();
+    const watchdog = new Watchdog({
+      db,
+      bus,
+      config: cfg,
+      now: () => now,
+      sendOpts: { maxRetries: 0, sleep: async () => undefined },
+    });
+    const monitor = cfg.monitors[0]!;
+    if (monitor.type !== "span_silence") throw new Error("expected span_silence");
+
+    await watchdog.probeSilence(monitor);
+    expect(alertMock.requests.length).toBe(1);
+    expect(JSON.parse(alertMock.requests[0]!.body).text).toMatch(/silence/i);
+
+    // Spans resume immediately — still inside the 300s failure cooldown.
+    db.ingestSpans([
+      sampleSpan({
+        endTimeNs: now * 1e6,
+        startTimeNs: (now - 10) * 1e6,
+      }),
+    ]);
+    await watchdog.probeSilence(monitor);
+    expect(alertMock.requests.length).toBe(2);
+    expect(JSON.parse(alertMock.requests[1]!.body).text).toMatch(/resumed|recover/i);
+    expect(db.listInsights().map((i) => i.kind)).toEqual(
+      expect.arrayContaining(["watchdog:silence", "watchdog:recovery"])
+    );
+    watchdog.stop();
+  });
+
+  it("redacts PII in watchdog insights stored in SQLite", async () => {
+    let healthy = false;
+    const mock = await mockHttpServer((_req, res) => {
+      res.writeHead(healthy ? 200 : 503);
+      res.end(healthy ? "ok" : "down");
+    });
+    const alertMock = await mockHttpServer((_req, res) => {
+      res.writeHead(200);
+      res.end("ok");
+    });
+    const db = tmpDb();
+    const bus = new EventBus();
+    const cfg = parseAlertsConfig({
+      channels: {
+        slack: { type: "slack", webhookUrl: alertMock.url },
+      },
+      monitors: [
+        {
+          type: "http_health",
+          id: "api",
+          name: "API contact +91 98765 43210 sk-abcdefghijklmnopqrstuv",
+          url: mock.url,
+          intervalSec: 3600,
+          consecutiveFailures: 1,
+          cooldownSec: 300,
+          channels: ["slack"],
+          notifyRecovery: true,
+        },
+      ],
+    });
+    const watchdog = new Watchdog({
+      db,
+      bus,
+      config: cfg,
+      sendOpts: { maxRetries: 0, sleep: async () => undefined },
+    });
+    const monitor = cfg.monitors[0]!;
+    if (monitor.type !== "http_health") throw new Error("expected http_health");
+
+    await watchdog.probeHttp(monitor);
+    const insights = db.listInsights();
+    expect(insights.length).toBeGreaterThan(0);
+    const blob = insights.map((i) => `${i.title}\n${i.body}`).join("\n");
+    expect(blob).toContain("[REDACTED:phone]");
+    expect(blob).toContain("[REDACTED:openai_key]");
+    expect(blob).not.toContain("98765");
+    expect(blob).not.toContain("sk-abcdefghijklmnopqrstuv");
     watchdog.stop();
   });
 

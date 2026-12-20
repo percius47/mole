@@ -13,10 +13,12 @@ import { buildTraceDeepLink } from "../shared/alerts-config.js";
 import type { MoleDb } from "../server/db.js";
 import {
   dispatchAlert,
+  redactAlertMessage,
   type AlertMessage,
   type SendAlertOptions,
   type SendResult,
 } from "./notifiers.js";
+import { redactSecrets } from "./redact.js";
 
 export type SseBus = {
   emit: (event: string, data: unknown) => void;
@@ -57,17 +59,23 @@ type HttpState = {
   status: MonitorRuntimeStatus;
   lastCheckAt: string | null;
   lastError: string | null;
+  /** Cooldown for repeat down alerts only (not recovery). */
   lastAlertAt: number | null;
   wasDown: boolean;
+  /** True after a down alert was actually dispatched (gates recovery). */
+  failureAlertSent: boolean;
 };
 
 type SilenceState = {
   status: MonitorRuntimeStatus;
   lastCheckAt: string | null;
   lastError: string | null;
+  /** Cooldown for repeat silence alerts only (not recovery). */
   lastAlertAt: number | null;
   wasSilent: boolean;
   lastSeenNs: number | null;
+  /** True after a silence alert was actually dispatched (gates recovery). */
+  failureAlertSent: boolean;
 };
 
 export class Watchdog {
@@ -111,6 +119,7 @@ export class Watchdog {
           lastError: null,
           lastAlertAt: null,
           wasDown: false,
+          failureAlertSent: false,
         });
         this.schedule(monitor.intervalSec * 1000, () =>
           this.runHttpHealth(monitor)
@@ -125,6 +134,7 @@ export class Watchdog {
           lastAlertAt: null,
           wasSilent: false,
           lastSeenNs: null,
+          failureAlertSent: false,
         });
         this.schedule(monitor.checkIntervalSec * 1000, () =>
           this.runSpanSilence(monitor)
@@ -225,6 +235,7 @@ export class Watchdog {
         lastError: null,
         lastAlertAt: null,
         wasDown: false,
+        failureAlertSent: false,
       };
       this.httpState.set(monitor.id, state);
     }
@@ -253,25 +264,29 @@ export class Watchdog {
 
     if (ok) {
       const wasDown = state.wasDown || state.status === "down";
+      const shouldRecover =
+        wasDown &&
+        state.failureAlertSent &&
+        monitor.notifyRecovery !== false;
       state.consecutiveFailures = 0;
       state.status = "up";
       state.lastError = null;
+      state.wasDown = false;
 
-      if (wasDown && monitor.notifyRecovery !== false) {
-        state.wasDown = false;
-        if (!this.inCooldown(state.lastAlertAt, monitor.cooldownSec)) {
-          state.lastAlertAt = this.now();
-          await this.fireAlert(monitor, {
-            severity: "info",
-            event: "recovery",
-            title: `${monitor.name} recovered`,
-            summary: `Endpoint is healthy again: ${monitor.url}`,
-            details: [`Expected status ${monitor.expectedStatus ?? 200}`],
-            timestamp: checkedAt,
-          });
-        }
+      // Recovery is never blocked by the failure cooldown — that timer only
+      // throttles repeat "down" alerts while still unhealthy.
+      if (shouldRecover) {
+        state.failureAlertSent = false;
+        await this.fireAlert(monitor, {
+          severity: "info",
+          event: "recovery",
+          title: `${monitor.name} recovered`,
+          summary: `Endpoint is healthy again: ${monitor.url}`,
+          details: [`Expected status ${monitor.expectedStatus ?? 200}`],
+          timestamp: checkedAt,
+        });
       } else {
-        state.wasDown = false;
+        state.failureAlertSent = false;
       }
       return;
     }
@@ -283,6 +298,7 @@ export class Watchdog {
       state.wasDown = true;
       if (!this.inCooldown(state.lastAlertAt, monitor.cooldownSec)) {
         state.lastAlertAt = this.now();
+        state.failureAlertSent = true;
         await this.fireAlert(monitor, {
           severity: "error",
           event: "down",
@@ -311,6 +327,7 @@ export class Watchdog {
         lastAlertAt: null,
         wasSilent: false,
         lastSeenNs: null,
+        failureAlertSent: false,
       };
       this.silenceState.set(monitor.id, state);
     }
@@ -336,6 +353,7 @@ export class Watchdog {
       state.lastError = `No spans for ${Math.floor(silenceSec)}s (max ${monitor.maxSilenceSec}s)`;
       if (!this.inCooldown(state.lastAlertAt, monitor.cooldownSec)) {
         state.lastAlertAt = this.now();
+        state.failureAlertSent = true;
         await this.fireAlert(monitor, {
           severity: "warn",
           event: "silence",
@@ -371,36 +389,41 @@ export class Watchdog {
     }
 
     const wasSilent = state.wasSilent || state.status === "silent";
+    const shouldRecover =
+      wasSilent &&
+      state.failureAlertSent &&
+      monitor.notifyRecovery !== false;
     state.status = "ok";
     state.lastError = null;
-    if (wasSilent && monitor.notifyRecovery !== false) {
-      state.wasSilent = false;
-      if (!this.inCooldown(state.lastAlertAt, monitor.cooldownSec)) {
-        state.lastAlertAt = this.now();
-        await this.fireAlert(monitor, {
-          severity: "info",
-          event: "recovery",
-          title: `${monitor.name}: spans resumed`,
-          summary: "Fresh spans are arriving again.",
-          details: [
-            latest
-              ? `Last span: ${new Date(latest.endTimeNs / 1e6).toISOString()}`
-              : "Last span: unknown",
-          ],
-          timestamp: checkedAt,
-          serviceName: monitor.serviceName,
-          environment: monitor.environment,
-          traceId: latest?.traceId,
-          spanId: latest?.spanId,
-          deepLink: buildTraceDeepLink(
-            this.config.uiBaseUrl,
-            latest?.traceId,
-            latest?.spanId
-          ),
-        });
-      }
+    state.wasSilent = false;
+
+    // Recovery is never blocked by the failure cooldown — that timer only
+    // throttles repeat "silence" alerts while still silent.
+    if (shouldRecover) {
+      state.failureAlertSent = false;
+      await this.fireAlert(monitor, {
+        severity: "info",
+        event: "recovery",
+        title: `${monitor.name}: spans resumed`,
+        summary: "Fresh spans are arriving again.",
+        details: [
+          latest
+            ? `Last span: ${new Date(latest.endTimeNs / 1e6).toISOString()}`
+            : "Last span: unknown",
+        ],
+        timestamp: checkedAt,
+        serviceName: monitor.serviceName,
+        environment: monitor.environment,
+        traceId: latest?.traceId,
+        spanId: latest?.spanId,
+        deepLink: buildTraceDeepLink(
+          this.config.uiBaseUrl,
+          latest?.traceId,
+          latest?.spanId
+        ),
+      });
     } else {
-      state.wasSilent = false;
+      state.failureAlertSent = false;
     }
   }
 
@@ -422,21 +445,28 @@ export class Watchdog {
           ? "warn"
           : "info";
 
+    // Redact before SQLite + SSE so PII/secrets never land unredacted.
+    const safeMessage = redactAlertMessage(message);
+    const insightTitle = redactSecrets(safeMessage.title).text;
+    const insightBody = redactSecrets(
+      [safeMessage.summary, ...safeMessage.details].join("\n")
+    ).text.slice(0, 500);
+
     const insight = this.db.addInsight({
-      kind: `watchdog:${message.event}`,
-      title: message.title,
-      body: [message.summary, ...message.details].join("\n").slice(0, 500),
+      kind: `watchdog:${safeMessage.event}`,
+      title: insightTitle,
+      body: insightBody,
       severity,
-      traceId: message.traceId ?? null,
-      spanId: message.spanId ?? null,
-      environment: message.environment ?? null,
+      traceId: safeMessage.traceId ?? null,
+      spanId: safeMessage.spanId ?? null,
+      environment: safeMessage.environment ?? null,
     });
 
     this.bus.emit("watchdog.alert", {
       monitorId: monitor.id,
       monitorName: monitor.name,
-      event: message.event,
-      message,
+      event: safeMessage.event,
+      message: safeMessage,
       results,
       insightId: insight.id,
     });
