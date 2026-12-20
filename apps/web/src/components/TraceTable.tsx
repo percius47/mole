@@ -1,4 +1,10 @@
-import { formatMs, formatTime, formatTokens, modelsFromJson } from "../format";
+import {
+  formatMs,
+  formatTime,
+  formatTokens,
+  formatTraceIdShort,
+  modelsFromJson,
+} from "../format";
 import type { TraceRow } from "../types";
 
 export function TraceTable(props: {
@@ -30,8 +36,12 @@ export function TraceTable(props: {
             >
               <td>{t.service_name ?? "—"}</td>
               <td>
-                <div className="cell-title">{t.root_span_name ?? t.trace_id.slice(0, 12)}</div>
-                <div className="mono muted">{t.trace_id.slice(0, 16)}</div>
+                <div className="cell-title">
+                  {t.root_span_name ?? formatTraceIdShort(t.trace_id)}
+                </div>
+                <div className="mono muted" title={t.trace_id}>
+                  {formatTraceIdShort(t.trace_id)}
+                </div>
               </td>
               <td>
                 <span className={`env-chip env-${t.environment}`}>{t.environment}</span>

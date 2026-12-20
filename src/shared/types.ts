@@ -238,6 +238,8 @@ export interface ServerConfig {
   port: number;
   dbPath: string;
   retentionDays: number | null;
+  /** Soft SQLite size cap in megabytes (default 250). Oldest traces pruned when exceeded. */
+  maxDbMb?: number;
   corsOrigin: string | null;
   apiKey: string | null;
   uiDir: string | null;

@@ -2,16 +2,9 @@ import { exec as execCb } from "node:child_process";
 import { promisify } from "node:util";
 import type { MoleDb } from "../server/db.js";
 import type { NormalizedSpan, TriggerMatch, TriggerRow } from "../shared/types.js";
+import { findPiiKinds } from "./redact.js";
 
 const exec = promisify(execCb);
-
-const PII_PATTERNS: Array<{ name: string; re: RegExp }> = [
-  { name: "email", re: /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/ },
-  { name: "ssn", re: /\b\d{3}-\d{2}-\d{4}\b/ },
-  { name: "aws_key", re: /\bAKIA[0-9A-Z]{16}\b/ },
-  { name: "openai_key", re: /\bsk-[A-Za-z0-9]{20,}\b/ },
-  { name: "generic_secret", re: /\b(api[_-]?key|secret|password|token)\s*[:=]\s*['\"]?[A-Za-z0-9_\-]{12,}/i },
-];
 
 export type TriggerEvent = {
   type: "trigger.fired";
@@ -84,8 +77,7 @@ export function matchSpan(span: NormalizedSpan, match: TriggerMatch, db: MoleDb)
       return db.countToolCallsInTrace(span.traceId, span.name) >= thr;
     }
     case "pii_secret": {
-      const blob = textBlob(span);
-      return PII_PATTERNS.some((p) => p.re.test(blob));
+      return findPiiKinds(textBlob(span)).length > 0;
     }
     default:
       return true;
@@ -212,11 +204,9 @@ export function diagnoseSpanDeterministic(
     }
   }
   const blob = textBlob(span);
-  for (const p of PII_PATTERNS) {
-    if (p.re.test(blob)) {
-      causes.push(`Possible ${p.name} pattern in span IO/attributes`);
-      suggestions.push("Redact sensitive fields before logging or prompting.");
-    }
+  for (const kind of findPiiKinds(blob)) {
+    causes.push(`Possible ${kind} pattern in span IO/attributes`);
+    suggestions.push("Redact sensitive fields before logging or prompting.");
   }
   if (causes.length === 0) {
     causes.push("No deterministic anomaly heuristics matched.");

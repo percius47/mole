@@ -4,7 +4,7 @@ import { callMcpTool, MCP_TOOLS } from "./tools.js";
 export const MCP_PROTOCOL_VERSION = "2025-03-26";
 export const MCP_SERVER_INFO = {
   name: "mole",
-  version: "1.0.0",
+  version: "1.1.0",
 };
 
 type JsonRpcId = string | number | null;
@@ -63,7 +63,8 @@ export function handleMcpRequest(db: MoleDb, req: JsonRpcRequest): JsonRpcRespon
         if (!name) return err(id, -32602, "Missing tool name");
         const result = callMcpTool(db, name, args);
         return ok(id, {
-          content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+          // Compact JSON — no wasteful 2-space indentation bloat for agents.
+          content: [{ type: "text", text: JSON.stringify(result) }],
           structuredContent: result,
           isError: false,
         });

@@ -1,6 +1,12 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import { formatMs, formatTokens, formatUsd, prettyJson } from "../format";
+import {
+  formatMs,
+  formatTokens,
+  formatUsd,
+  prettyJson,
+  resolveSpanErrorMessage,
+} from "../format";
 import { extractDocuments, extractMessages, extractToolArgs, spanAttrs, spanEvents } from "../spanParse";
 import type { AnnotationRow, DiagnoseResult, SpanRow } from "../types";
 
@@ -54,6 +60,7 @@ export function SpanInspector(props: { span: SpanRow | null }) {
   const docs = extractDocuments(span);
   const events = spanEvents(span);
   const attrs = spanAttrs(span);
+  const errorMessage = resolveSpanErrorMessage(span);
 
   const saveNote = async () => {
     setBusy(true);
@@ -105,6 +112,18 @@ export function SpanInspector(props: { span: SpanRow | null }) {
         </button>
       </header>
       {err && <div className="banner error">{err}</div>}
+      {span.status_code === "error" && errorMessage && (
+        <div className="banner error span-error-banner" role="alert">
+          <strong>Error</strong>
+          <pre className="span-error-text">{errorMessage}</pre>
+        </div>
+      )}
+      {span.status_code === "error" && !errorMessage && (
+        <div className="banner error span-error-banner" role="alert">
+          <strong>Error</strong>
+          <span>Span status is error (no message recorded).</span>
+        </div>
+      )}
       {diag && (
         <div className="diag-card">
           <strong>{diag.summary}</strong>
@@ -137,16 +156,34 @@ export function SpanInspector(props: { span: SpanRow | null }) {
       </div>
       <div className="tab-body">
         {tab === "io" && (
-          <div className="msg-list">
+          <div className="msg-list io-payload">
             {[...messages.input, ...messages.output].map((m, i) => (
               <article key={i} className="msg">
                 <div className="msg-role">{m.role}</div>
-                <pre>{m.content}</pre>
+                <pre className="io-pre">{m.content}</pre>
               </article>
             ))}
-            {messages.input.length + messages.output.length === 0 && (
-              <p className="muted">No message payloads on this span.</p>
+            {(span.input_preview || span.output_preview) && (
+              <>
+                {span.input_preview && (
+                  <article className="msg">
+                    <div className="msg-role">input</div>
+                    <pre className="io-pre">{span.input_preview}</pre>
+                  </article>
+                )}
+                {span.output_preview && (
+                  <article className="msg">
+                    <div className="msg-role">output</div>
+                    <pre className="io-pre">{span.output_preview}</pre>
+                  </article>
+                )}
+              </>
             )}
+            {messages.input.length + messages.output.length === 0 &&
+              !span.input_preview &&
+              !span.output_preview && (
+                <p className="muted">No message payloads on this span.</p>
+              )}
           </div>
         )}
         {tab === "tool" && (

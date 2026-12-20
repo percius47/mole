@@ -18,13 +18,15 @@ function mcpEndpoint(): string {
   return `${window.location.origin}/mcp`;
 }
 
+const NPX_MOLE_MCP = ["-y", "@prushtech/mole", "mcp"] as const;
+
 function snippetClaude(url: string): string {
   return JSON.stringify(
     {
       mcpServers: {
         mole: {
           command: "npx",
-          args: ["@prushtech/mole", "mcp"],
+          args: [...NPX_MOLE_MCP],
           env: {},
         },
       },
@@ -43,9 +45,9 @@ function snippetCursor(url: string): string {
     {
       mcpServers: {
         mole: {
-          command: "mole",
-          args: ["mcp"],
-          env: { MOLE_DB: ".mole/traces.db" },
+          command: "npx",
+          args: [...NPX_MOLE_MCP],
+          env: { MOLE_DB_PATH: ".mole/traces.db" },
         },
       },
       http: { url, transport: "http" },
@@ -60,8 +62,8 @@ function snippetCodex(url: string): string {
     {
       mole: {
         type: "stdio",
-        command: "mole",
-        args: ["mcp"],
+        command: "npx",
+        args: [...NPX_MOLE_MCP],
       },
       moleHttp: {
         type: "http",
@@ -158,7 +160,9 @@ export function McpHub(props: {
       <div className="panel-grid two">
         <div className="card">
           <h3>Connect Your Agent (MCP)</h3>
-          <p className="muted mono">HTTP: POST {url} · stdio: mole mcp</p>
+          <p className="muted mono">
+            HTTP: POST {url} · stdio: npx -y @prushtech/mole mcp
+          </p>
           <div className="mcp-tool-list">
             {MCP_TOOLS.map((t) => (
               <span key={t} className="burrow-pill">

@@ -4,7 +4,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import open from "open";
-import { applyInstrumentation, previewInstrumentation, undoInstrumentation } from "../agent/patcher.js";
+import {
+  applyInstrumentation,
+  discoverMoleBackups,
+  ensureMoleGitignore,
+  previewInstrumentation,
+  readMoleBackup,
+  UndoBlockedError,
+  undoInstrumentation,
+} from "../agent/patcher.js";
 import { scanRepo } from "../agent/scanner.js";
 import { loadServerConfig, normalizeEnvironment, resolveMcpDbPath } from "../shared/config.js";
 import { MoleDb } from "../server/db.js";
@@ -25,6 +33,7 @@ cli
     db?: string;
     open?: boolean;
   }) => {
+    ensureMoleGitignore(process.cwd());
     const config = loadServerConfig({
       host: opts.host,
       port: opts.port != null ? Number(opts.port) : undefined,
@@ -57,14 +66,30 @@ cli
 cli
   .command("init [path]", "Propose (or apply) Mole tracing bootstrap")
   .option("--apply", "Apply the patch after preview")
+  .option("--dry-run", "Preview only (alias of default without --apply)", {
+    default: false,
+  })
+  .option("--dryRun", "Preview only (camelCase alias)", { default: false })
   .option("--force", "Allow overwriting dirty git files")
   .option("--mode <mode>", "Tracing mode: auto | selective", { default: "auto" })
+  .option("--entry <path>", "Override detected entrypoint path")
   .action((
     repoPath = ".",
-    opts: { apply?: boolean; force?: boolean; mode?: string }
+    opts: {
+      apply?: boolean;
+      force?: boolean;
+      mode?: string;
+      entry?: string;
+      dryRun?: boolean;
+      "dry-run"?: boolean;
+    }
   ) => {
     const mode = opts.mode === "selective" ? "selective" : "auto";
-    const preview = previewInstrumentation(repoPath, { mode });
+    const dryRun = Boolean(opts.dryRun || opts["dry-run"] || !opts.apply);
+    const preview = previewInstrumentation(repoPath, {
+      mode,
+      ...(opts.entry ? { entry: opts.entry } : {}),
+    });
     console.log(`Scanned ${preview.profile.scannedFiles} files`);
     console.log(`Mode: ${mode}`);
     console.log(
@@ -79,11 +104,15 @@ cli
     if (preview.dirtyFiles.length) {
       console.log(`\nDirty files: ${preview.dirtyFiles.join(", ")}`);
     }
-    if (!opts.apply) {
+    if (dryRun || !opts.apply) {
       console.log("\nDry-run only. Re-run with --apply to write files.");
       return;
     }
-    const applied = applyInstrumentation(repoPath, { force: opts.force, mode });
+    const applied = applyInstrumentation(repoPath, {
+      force: opts.force,
+      mode,
+      ...(opts.entry ? { entry: opts.entry } : {}),
+    });
     // Patch history lives under the target repo, not process.cwd().
     const dbPath = path.join(applied.repoPath, ".mole", "agent.db");
     const db = new MoleDb(dbPath);
@@ -99,35 +128,89 @@ cli
 
 cli
   .command("undo [path]", "Revert the last mole init patch")
-  .action((repoPath = ".") => {
+  .option("--force", "Overwrite files even if edited after mole init")
+  .action((repoPath = ".", opts: { force?: boolean } = {}) => {
     const abs = path.resolve(repoPath);
-    const moleDir = path.join(abs, ".mole");
-    const dbPath = path.join(moleDir, "agent.db");
-    if (!fs.existsSync(dbPath)) {
-      console.error(`No mole agent DB found (${dbPath}). Nothing to undo.`);
-      process.exitCode = 1;
-      return;
-    }
-    const db = new MoleDb(dbPath);
-    const scan = db.getLatestRepoScan(abs);
-    if (!scan?.patch_json) {
-      console.error("No applied patch recorded for this path.");
-      db.close();
-      process.exitCode = 1;
-      return;
-    }
-    const patch = JSON.parse(scan.patch_json) as {
-      files: Array<{ path: string; previous: string | null; next: string }>;
+
+    const tryUndoAt = (target: string): boolean => {
+      const backup = readMoleBackup(target);
+      const moleDir = path.join(target, ".mole");
+      const dbPath = path.join(moleDir, "agent.db");
+
+      let files = backup?.files;
+      if (!files && fs.existsSync(dbPath)) {
+        const db = new MoleDb(dbPath);
+        const scan = db.getLatestRepoScan(target);
+        db.close();
+        if (scan?.patch_json) {
+          const patch = JSON.parse(scan.patch_json) as {
+            files: Array<{
+              path: string;
+              previous: string | null;
+              next: string;
+              postInitSha256?: string;
+            }>;
+          };
+          files = patch.files.map((f) => ({
+            ...f,
+            postInitSha256:
+              f.postInitSha256 ??
+              (f.next != null
+                ? // legacy backups without hash — skip hash check unless --force
+                  ""
+                : ""),
+          }));
+        }
+      }
+      if (!files?.length) return false;
+
+      try {
+        undoInstrumentation(
+          target,
+          { files },
+          { force: opts.force || files.some((f) => !f.postInitSha256) }
+        );
+      } catch (err) {
+        if (err instanceof UndoBlockedError) {
+          console.error(err.message);
+          process.exitCode = 1;
+          return true;
+        }
+        throw err;
+      }
+
+      // Remove untracked .mole/ so git status is clean after a full undo.
+      try {
+        fs.rmSync(moleDir, { recursive: true, force: true });
+      } catch {
+        /* ignore */
+      }
+      console.log(`Reverted patch for ${target}`);
+      return true;
     };
-    undoInstrumentation(abs, patch);
-    db.close();
-    // Remove untracked .mole/ so git status is clean after a full undo.
-    try {
-      fs.rmSync(moleDir, { recursive: true, force: true });
-    } catch {
-      /* ignore */
+
+    if (tryUndoAt(abs)) return;
+
+    // Auto-discover workspace backups when run from repo root
+    const discovered = discoverMoleBackups(abs).filter((d) => d !== abs);
+    if (discovered.length === 1) {
+      tryUndoAt(discovered[0]!);
+      return;
     }
-    console.log(`Reverted patch for ${abs}`);
+    if (discovered.length > 1) {
+      console.error(
+        `Multiple .mole-backup directories found. Re-run with an explicit path:\n${discovered
+          .map((d) => `  mole undo ${path.relative(abs, d) || "."}`)
+          .join("\n")}`
+      );
+      process.exitCode = 1;
+      return;
+    }
+
+    console.error(
+      `No mole backup found under ${abs} (looked for .mole-backup/ and .mole/agent.db). Nothing to undo.`
+    );
+    process.exitCode = 1;
   });
 
 cli
@@ -252,7 +335,7 @@ cli
   );
 
 cli.help();
-cli.version("1.0.0");
+cli.version("1.1.0");
 
 const args = process.argv.slice(2);
 if (args.length === 0) {

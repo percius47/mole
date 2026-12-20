@@ -103,7 +103,7 @@ export async function startMoleServer(config: ServerConfig): Promise<MoleServer>
     return c.json({
       ok: h.ok,
       service: "mole",
-      version: "1.0.0",
+      version: "1.1.0",
       dbPath: db.path,
       traces: h.traces,
       spans: h.spans,
@@ -228,21 +228,26 @@ export async function startMoleServer(config: ServerConfig): Promise<MoleServer>
   }
 
   let retentionTimer: NodeJS.Timeout | null = null;
-  if (config.retentionDays && config.retentionDays > 0) {
-    const prune = () => {
-      try {
+  const maxDbMb = config.maxDbMb ?? 250;
+  const prune = () => {
+    try {
+      if (config.retentionDays && config.retentionDays > 0) {
         const result = db.pruneOlderThan(config.retentionDays!);
         if (result.deletedTraces > 0) {
           bus.emit("traces.pruned", result);
         }
-      } catch {
-        /* ignore */
       }
-    };
-    prune();
-    retentionTimer = setInterval(prune, 60 * 60 * 1000);
-    retentionTimer.unref?.();
-  }
+      const sizeResult = db.pruneToMaxSizeMb(maxDbMb);
+      if (sizeResult.deletedTraces > 0) {
+        bus.emit("traces.pruned", sizeResult);
+      }
+    } catch {
+      /* ignore */
+    }
+  };
+  prune();
+  retentionTimer = setInterval(prune, 60 * 60 * 1000);
+  retentionTimer.unref?.();
 
   const server = serve({
     fetch: app.fetch,

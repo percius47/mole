@@ -31,6 +31,7 @@ export function loadServerConfig(overrides: Partial<ServerConfig> = {}): ServerC
       envStr("MOLE_DB_PATH", path.join(process.cwd(), ".mole", "traces.db"))!,
     retentionDays:
       overrides.retentionDays !== undefined ? overrides.retentionDays : retentionDays,
+    maxDbMb: overrides.maxDbMb ?? envInt("MOLE_MAX_DB_MB", 250),
     corsOrigin: overrides.corsOrigin ?? envStr("MOLE_CORS_ORIGIN") ?? null,
     apiKey: overrides.apiKey ?? envStr("MOLE_API_KEY") ?? null,
     uiDir: overrides.uiDir ?? envStr("MOLE_UI_DIR") ?? null,
