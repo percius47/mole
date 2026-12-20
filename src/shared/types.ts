@@ -16,7 +16,10 @@ export type TriggerActionType =
   | "notify_ui"
   | "webhook"
   | "shell_command"
-  | "llm_diagnose";
+  | "llm_diagnose"
+  | "email"
+  | "slack"
+  | "whatsapp";
 
 export interface TraceRow {
   trace_id: string;

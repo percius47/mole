@@ -824,6 +824,37 @@ export class MoleDb {
     );
   }
 
+  /** Latest span end timestamp (ns), optionally filtered by service / environment. */
+  getLatestSpanTimestamp(opts: {
+    serviceName?: string;
+    environment?: string;
+  } = {}): { endTimeNs: number; traceId: string; spanId: string } | null {
+    const where: string[] = [];
+    const params: SQLInputValue[] = [];
+    if (opts.serviceName) {
+      where.push("service_name = ?");
+      params.push(opts.serviceName);
+    }
+    if (opts.environment) {
+      where.push("environment = ?");
+      params.push(opts.environment);
+    }
+    const w = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    const row = this
+      .prepare(
+        `SELECT end_time_ns, trace_id, span_id FROM spans ${w} ORDER BY end_time_ns DESC LIMIT 1`
+      )
+      .get(...params) as
+      | { end_time_ns: number; trace_id: string; span_id: string }
+      | undefined;
+    if (!row) return null;
+    return {
+      endTimeNs: row.end_time_ns,
+      traceId: row.trace_id,
+      spanId: row.span_id,
+    };
+  }
+
   clearTraces(): void {
     this.db.exec("DELETE FROM annotations; DELETE FROM spans; DELETE FROM traces; DELETE FROM sessions;");
   }

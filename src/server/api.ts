@@ -7,14 +7,22 @@ import {
   diagnoseSpanOptionalLlm,
   evaluateTriggersForSpans,
 } from "../agent/triggers.js";
+import { buildTestAlertMessage, sendAlert } from "../agent/notifiers.js";
 import { isRedactionEnabled, redactSpanForStorage } from "../agent/redact.js";
+import type { Watchdog } from "../agent/watchdog.js";
 import { listErrorItems } from "../mcp/tools.js";
+import type { AlertsConfig } from "../shared/alerts-config.js";
 import { newId } from "../shared/ids.js";
 import type { MoleDb } from "./db.js";
 import { normalizeOtlpExport, parseOtlpBody } from "./otlp.js";
 import type { EventBus } from "./sse.js";
 import { emitTestTraces } from "./test-trace.js";
 import type { NormalizedSpan } from "../shared/types.js";
+
+export type ApiRuntime = {
+  alertsConfig?: AlertsConfig | null;
+  watchdog?: Watchdog | null;
+};
 
 export type AppVars = {
   Variables: {
@@ -55,7 +63,11 @@ function spanRowToNormalized(row: ReturnType<MoleDb["getSpan"]>): NormalizedSpan
   };
 }
 
-export function createApiRoutes(db: MoleDb, bus: EventBus): Hono {
+export function createApiRoutes(
+  db: MoleDb,
+  bus: EventBus,
+  runtime: ApiRuntime = {}
+): Hono {
   const api = new Hono();
 
   api.get("/traces", (c) => {
@@ -323,6 +335,61 @@ export function createApiRoutes(db: MoleDb, bus: EventBus): Hono {
       multiEnv: body.multiEnv ?? body.environment == null,
     });
     return c.json(result);
+  });
+
+  api.get("/monitors", (c) => {
+    const cfg = runtime.alertsConfig;
+    const statuses = runtime.watchdog?.getStatuses() ?? [];
+    const statusById = new Map(statuses.map((s) => [s.id, s]));
+    const monitors = (cfg?.monitors ?? []).map((m) => {
+      const st = statusById.get(m.id);
+      return {
+        ...m,
+        status: st?.status ?? "unknown",
+        lastCheckAt: st?.lastCheckAt ?? null,
+        consecutiveFailures: st?.consecutiveFailures ?? 0,
+        lastError: st?.lastError ?? null,
+        lastAlertAt: st?.lastAlertAt ?? null,
+      };
+    });
+    return c.json({
+      items: monitors,
+      channels: cfg ? Object.keys(cfg.channels) : [],
+      uiBaseUrl: cfg?.uiBaseUrl ?? null,
+      sourcePath: cfg?.sourcePath ?? null,
+    });
+  });
+
+  api.post("/alerts/test", async (c) => {
+    const body = (await c.req
+      .json<{ channel?: string; dryRun?: boolean }>()
+      .catch(() => ({}))) as { channel?: string; dryRun?: boolean };
+    const cfg = runtime.alertsConfig;
+    if (!cfg || !Object.keys(cfg.channels).length) {
+      return c.json(
+        { error: "no alerts channels configured — run `mole alerts init`" },
+        400
+      );
+    }
+    const dryRun = Boolean(body.dryRun);
+    const channel = body.channel ?? "all";
+    const names =
+      channel === "all" ? Object.keys(cfg.channels) : [channel];
+    const results = [];
+    for (const name of names) {
+      const ch = cfg.channels[name];
+      if (!ch) {
+        results.push({
+          ok: false,
+          channelName: name,
+          error: `unknown channel "${name}"`,
+        });
+        continue;
+      }
+      const msg = buildTestAlertMessage(name, cfg.uiBaseUrl);
+      results.push(await sendAlert(name, ch, msg, { dryRun }));
+    }
+    return c.json({ dryRun, results });
   });
 
   return api;

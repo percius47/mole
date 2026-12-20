@@ -1,10 +1,52 @@
 import { exec as execCb } from "node:child_process";
 import { promisify } from "node:util";
 import type { MoleDb } from "../server/db.js";
+import {
+  buildTraceDeepLink,
+  interpolateEnv,
+  type AlertsConfig,
+} from "../shared/alerts-config.js";
 import type { NormalizedSpan, TriggerMatch, TriggerRow } from "../shared/types.js";
+import {
+  resolveChannelConfig,
+  sendAlert,
+  type AlertMessage,
+  type SendAlertOptions,
+} from "./notifiers.js";
 import { findPiiKinds } from "./redact.js";
 
 const exec = promisify(execCb);
+
+let alertsConfigRef: AlertsConfig | null = null;
+let sendAlertOptsRef: SendAlertOptions = {};
+
+/** Wire loaded alerts config into the trigger engine (named channels). */
+export function setTriggerAlertsRuntime(
+  config: AlertsConfig | null,
+  sendOpts: SendAlertOptions = {}
+): void {
+  alertsConfigRef = config;
+  sendAlertOptsRef = sendOpts;
+}
+
+export function getTriggerAlertsConfig(): AlertsConfig | null {
+  return alertsConfigRef;
+}
+
+function interpolateActionConfig(
+  config: Record<string, unknown>
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(config)) {
+    if (typeof v === "string") out[k] = interpolateEnv(v);
+    else if (Array.isArray(v)) {
+      out[k] = v.map((x) => (typeof x === "string" ? interpolateEnv(x) : x));
+    } else if (v && typeof v === "object") {
+      out[k] = interpolateActionConfig(v as Record<string, unknown>);
+    } else out[k] = v;
+  }
+  return out;
+}
 
 export type TriggerEvent = {
   type: "trigger.fired";
@@ -167,8 +209,95 @@ async function runAction(
       });
       return { status: "ok", output: diag };
     }
+    case "email":
+    case "slack":
+    case "whatsapp": {
+      return runChannelAlertAction(row.action_type, config, row, span, bus);
+    }
     default:
       return { status: "skipped", output: { reason: "unknown action" } };
+  }
+}
+
+async function runChannelAlertAction(
+  actionType: "email" | "slack" | "whatsapp",
+  rawConfig: Record<string, unknown>,
+  row: TriggerRow,
+  span: NormalizedSpan,
+  bus: SseBus
+): Promise<{ status: "ok" | "error" | "skipped"; output: unknown }> {
+  const config = interpolateActionConfig(rawConfig);
+  const resolved = resolveChannelConfig(alertsConfigRef, actionType, config);
+  if ("error" in resolved) {
+    return { status: "error", output: { error: resolved.error } };
+  }
+
+  const includeLlm = config.includeLlmDiagnosis === true;
+  const diagnosis = includeLlm
+    ? await diagnoseSpanOptionalLlm(span)
+    : diagnoseSpanDeterministic(span);
+
+  const diagObj =
+    diagnosis && typeof diagnosis === "object"
+      ? (diagnosis as {
+          summary?: string;
+          causes?: string[];
+          suggestions?: string[];
+        })
+      : {};
+
+  const deepLink = buildTraceDeepLink(
+    alertsConfigRef?.uiBaseUrl ?? "http://127.0.0.1:4318",
+    span.traceId,
+    span.spanId
+  );
+
+  const details = [
+    ...(Array.isArray(diagObj.causes) ? diagObj.causes : []),
+    ...(Array.isArray(diagObj.suggestions)
+      ? diagObj.suggestions.map((s) => `Suggestion: ${s}`)
+      : []),
+  ].slice(0, 8);
+
+  const message: AlertMessage = {
+    severity: span.statusCode === "error" ? "error" : "warn",
+    event: "trigger",
+    title: `Trigger "${row.name}" fired`,
+    summary:
+      typeof diagObj.summary === "string"
+        ? diagObj.summary
+        : `Trigger "${row.name}" matched span "${span.name}"`,
+    details: details.length
+      ? details
+      : [`Span: ${span.name}`, `Status: ${span.statusCode}`],
+    traceId: span.traceId,
+    spanId: span.spanId,
+    deepLink,
+    timestamp: new Date().toISOString(),
+    environment: span.environment,
+    serviceName: span.serviceName ?? undefined,
+  };
+
+  try {
+    const result = await sendAlert(
+      resolved.name,
+      resolved.channel,
+      message,
+      sendAlertOptsRef
+    );
+    bus.emit("trigger.fired", {
+      triggerId: row.id,
+      triggerName: row.name,
+      traceId: span.traceId,
+      spanId: span.spanId,
+      output: { channel: resolved.name, result, diagnosis },
+    });
+    return {
+      status: result.ok ? "ok" : "error",
+      output: { channel: resolved.name, result, diagnosis },
+    };
+  } catch (err) {
+    return { status: "error", output: { error: String(err) } };
   }
 }
 

@@ -40,7 +40,8 @@ export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
 - **Projects, sessions, environments** (`prod` / `staging` / `dev`)
 - **Dashboard** — live SSE traces, span waterfall, agent execution graph, rich inspector, annotations, cost models, analytics
 - **Underground agent** — `mole scan` / `mole init` / `mole undo`
-- **Deterministic triggers** — latency, token budget, error burst, tool loops, PII/secret patterns → `notify_ui` / webhook / shell
+- **Deterministic triggers** — latency, token budget, error burst, tool loops, PII/secret patterns → `notify_ui` / webhook / shell / email / Slack / WhatsApp
+- **Autonomous watchdog** — `mole watch` HTTP health + span-silence monitors with native alert channels (Resend/SMTP email, Slack, Meta WhatsApp Cloud API)
 - **AWS self-hosting** — Docker, Compose, CloudFormation EC2 kit with Bearer auth + retention
 
 ## Pricing
@@ -56,7 +57,9 @@ Contact `hello@prushtech.com` for Mole Cloud early access.
 
 | Command | Description |
 |---|---|
-| `mole start [--host] [--port] [--db] [--no-open]` | Launch server + UI |
+| `mole start [--host] [--port] [--db] [--config] [--no-open]` | Launch server + UI (watchdog if monitors configured) |
+| `mole watch [--config] [--port]` | Collector + autonomous health/silence watchdog |
+| `mole alerts init \| test` | Write example alerts config / send or dry-run test alerts |
 | `mole scan [path]` | Deterministic SDK / call-site scan |
 | `mole init [path] [--apply] [--force]` | Preview or apply bootstrap (`mole_tracing.ts` / `.py`) |
 | `mole undo [path]` | Revert last applied init patch |
@@ -91,8 +94,9 @@ Single process binds `MOLE_HOST:MOLE_PORT` (default `127.0.0.1:4318`), serves OT
 | `MOLE_API_KEY` | unset | When set, protects `/v1/traces` and `/api/*` |
 | `MOLE_RETENTION_DAYS` | unset | Background pruning when set |
 | `MOLE_CORS_ORIGIN` | permissive | Comma-separated or `*` |
+| `MOLE_ALERTS_CONFIG` | unset | Path to optional `mole.alerts.json` |
 
-Health checks for load balancers: `GET /healthz`, `GET /readyz`.
+Health checks for load balancers: `GET /healthz`, `GET /readyz`. Monitor status: `GET /api/monitors`.
 
 ## AWS self-hosting
 
