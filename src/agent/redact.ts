@@ -9,6 +9,13 @@ export type PiiPattern = { name: string; re: RegExp };
 /** Shared detection/redaction regexes (global + sticky-safe via clone). */
 export const PII_PATTERNS: PiiPattern[] = [
   { name: "email", re: /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g },
+  // E.164-style international (+91 98765 43210, +919876543210, +1 415…).
+  // Requires leading '+' and 10–15 digits total so timestamps/trace IDs stay clean.
+  {
+    name: "phone",
+    re: /(?<!\w)\+[1-9](?:[\d\s.-]*\d){9,14}(?!\d)/g,
+  },
+  // NANP / local US-style without requiring '+'.
   {
     name: "phone",
     re: /(?<!\w)(?:\+?1[-.\s]?)?(?:\(?\d{3}\)?[-.\s]?)\d{3}[-.\s]?\d{4}(?!\w)/g,

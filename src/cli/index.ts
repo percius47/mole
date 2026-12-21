@@ -14,23 +14,63 @@ import {
   undoInstrumentation,
 } from "../agent/patcher.js";
 import { scanRepo } from "../agent/scanner.js";
+import {
+  buildTestAlertMessage,
+  sendAlert,
+} from "../agent/notifiers.js";
+import {
+  AlertsConfigError,
+  loadAlertsConfig,
+  writeExampleAlertsConfig,
+} from "../shared/alerts-config.js";
 import { loadServerConfig, normalizeEnvironment, resolveMcpDbPath } from "../shared/config.js";
 import { MoleDb } from "../server/db.js";
-import { startMoleServer } from "../server/app.js";
+import { MOLE_VERSION, startMoleServer } from "../server/app.js";
 import { emitTestTraces } from "../server/test-trace.js";
 
 const cli = cac("mole");
+
+function printAlertsBootSummary(server: Awaited<ReturnType<typeof startMoleServer>>): void {
+  const cfg = server.alertsConfig;
+  if (!cfg) {
+    console.log(`  Alerts:      (none — optional mole.alerts.json)`);
+    return;
+  }
+  const channelNames = Object.keys(cfg.channels);
+  console.log(
+    `  Alerts:      ${cfg.sourcePath ?? "(in-memory)"} — ${channelNames.length} channel(s), ${cfg.monitors.length} monitor(s)`
+  );
+  if (channelNames.length) {
+    console.log(
+      `  Channels:    ${channelNames
+        .map((n) => `${n}(${cfg.channels[n]!.type})`)
+        .join(", ")}`
+    );
+  }
+  if (cfg.monitors.length) {
+    for (const m of cfg.monitors) {
+      console.log(
+        `  Monitor:     [${m.type}] ${m.id} — ${m.name} → ${m.channels.join(", ")}`
+      );
+    }
+  }
+  if (server.watchdog) {
+    console.log(`  Watchdog:    running`);
+  }
+}
 
 cli
   .command("start", "Start Mole OTLP server + dashboard")
   .option("--host <host>", "Bind host", { default: undefined })
   .option("--port <port>", "Bind port", { default: undefined })
   .option("--db <path>", "SQLite database path", { default: undefined })
+  .option("--config <path>", "Alerts config path (mole.alerts.json)")
   .option("--no-open", "Do not open the browser")
   .action(async (opts: {
     host?: string;
     port?: string | number;
     db?: string;
+    config?: string;
     open?: boolean;
   }) => {
     ensureMoleGitignore(process.cwd());
@@ -40,13 +80,16 @@ cli
       dbPath: opts.db,
       openBrowser: opts.open !== false,
     });
-    const server = await startMoleServer(config);
+    const server = await startMoleServer(config, {
+      alerts: { configPath: opts.config },
+    });
     console.log(`Mole digging at ${server.url}`);
     console.log(`  OTLP ingest: POST ${server.url}/v1/traces`);
     console.log(`  MCP:         POST ${server.url}/mcp  (or: mole mcp)`);
     console.log(`  Dashboard:   ${server.url}`);
     console.log(`  DB:          ${config.dbPath}`);
     if (config.apiKey) console.log(`  Auth:        MOLE_API_KEY required`);
+    printAlertsBootSummary(server);
     if (config.openBrowser) {
       try {
         await open(server.url);
@@ -54,6 +97,131 @@ cli
         /* ignore */
       }
     }
+  });
+
+cli
+  .command("watch", "Start Mole collector + autonomous watchdog")
+  .option("--host <host>", "Bind host", { default: undefined })
+  .option("--port <port>", "Bind port", { default: undefined })
+  .option("--db <path>", "SQLite database path", { default: undefined })
+  .option("--config <path>", "Alerts config path (mole.alerts.json)")
+  .option("--no-open", "Do not open the browser")
+  .action(async (opts: {
+    host?: string;
+    port?: string | number;
+    db?: string;
+    config?: string;
+    open?: boolean;
+  }) => {
+    ensureMoleGitignore(process.cwd());
+    const config = loadServerConfig({
+      host: opts.host,
+      port: opts.port != null ? Number(opts.port) : undefined,
+      dbPath: opts.db,
+      openBrowser: opts.open === true,
+    });
+    const server = await startMoleServer(config, {
+      alerts: { configPath: opts.config },
+      forceWatchdog: true,
+    });
+    console.log(`Mole watch at ${server.url}`);
+    console.log(`  OTLP ingest: POST ${server.url}/v1/traces`);
+    console.log(`  Dashboard:   ${server.url}`);
+    console.log(`  DB:          ${config.dbPath}`);
+    printAlertsBootSummary(server);
+    if (!server.alertsConfig?.monitors.length) {
+      console.log(
+        `  Tip:        run \`mole alerts init\` then edit mole.alerts.json to add monitors`
+      );
+    }
+  });
+
+cli
+  .command("alerts <action>", "Manage alerts: init | test")
+  .option("--out <path>", "Output path for init", {
+    default: "mole.alerts.example.json",
+  })
+  .option("--config <path>", "Alerts config path (test)")
+  .option("--channel <name>", "Channel name or 'all' (test)", { default: "all" })
+  .option("--dry-run", "Print redacted payloads without sending (test)")
+  .option("--dryRun", "Print redacted payloads without sending (camelCase)")
+  .action(async (
+    action: string,
+    opts: {
+      out?: string;
+      config?: string;
+      channel?: string;
+      dryRun?: boolean;
+      "dry-run"?: boolean;
+    }
+  ) => {
+    if (action === "init") {
+      const out = opts.out ?? "mole.alerts.example.json";
+      const abs = writeExampleAlertsConfig(out);
+      console.log(`Wrote example alerts config → ${abs}`);
+      console.log("Copy to mole.alerts.json and set ${ENV_VAR} secrets in your environment.");
+      return;
+    }
+    if (action === "test") {
+      try {
+        const cfg = loadAlertsConfig({
+          configPath: opts.config,
+          required: true,
+        });
+        if (!cfg) {
+          console.error("No alerts config loaded");
+          process.exitCode = 1;
+          return;
+        }
+        const dryRun = Boolean(opts.dryRun || opts["dry-run"]);
+        const channelOpt = opts.channel ?? "all";
+        const names =
+          channelOpt === "all" ? Object.keys(cfg.channels) : [channelOpt];
+        if (!names.length) {
+          console.error("No channels configured");
+          process.exitCode = 1;
+          return;
+        }
+        console.log(
+          `Testing ${names.length} channel(s)${dryRun ? " (dry-run)" : ""} from ${cfg.sourcePath ?? "config"}`
+        );
+        let failed = 0;
+        for (const name of names) {
+          const ch = cfg.channels[name];
+          if (!ch) {
+            console.log(`  ✗ ${name}: unknown channel`);
+            failed++;
+            continue;
+          }
+          const msg = buildTestAlertMessage(name, cfg.uiBaseUrl);
+          const result = await sendAlert(name, ch, msg, { dryRun });
+          if (result.ok) {
+            console.log(
+              `  ✓ ${name} (${ch.type})${dryRun ? " dry-run ok" : " sent"}`
+            );
+            if (dryRun && result.payload) {
+              console.log(
+                `    payload: ${JSON.stringify(result.payload).slice(0, 400)}`
+              );
+            }
+          } else {
+            console.log(`  ✗ ${name} (${ch.type}): ${result.error}`);
+            failed++;
+          }
+        }
+        if (failed) process.exitCode = 1;
+      } catch (err) {
+        if (err instanceof AlertsConfigError) {
+          console.error(err.message);
+        } else {
+          console.error(String(err));
+        }
+        process.exitCode = 1;
+      }
+      return;
+    }
+    console.error("Unknown action. Use init | test");
+    process.exitCode = 1;
   });
 
 cli
@@ -340,7 +508,7 @@ cli
   );
 
 cli.help();
-cli.version("1.1.1");
+cli.version(MOLE_VERSION);
 
 const args = process.argv.slice(2);
 if (args.length === 0) {

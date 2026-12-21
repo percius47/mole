@@ -6,6 +6,13 @@ import { streamSSE } from "hono/streaming";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { setTriggerAlertsRuntime } from "../agent/triggers.js";
+import { Watchdog } from "../agent/watchdog.js";
+import {
+  loadAlertsConfig,
+  type AlertsConfig,
+  type LoadAlertsConfigOptions,
+} from "../shared/alerts-config.js";
 import type { ServerConfig } from "../shared/types.js";
 import { createApiRoutes, createIngestHandler } from "./api.js";
 import { MoleDb } from "./db.js";
@@ -13,13 +20,23 @@ import { EventBus } from "./sse.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+export const MOLE_VERSION = "1.2.0";
+
 export interface MoleServer {
   db: MoleDb;
   bus: EventBus;
   config: ServerConfig;
+  alertsConfig: AlertsConfig | null;
+  watchdog: Watchdog | null;
   close: () => Promise<void>;
   url: string;
 }
+
+export type StartMoleServerOptions = {
+  alerts?: LoadAlertsConfigOptions;
+  /** Force-start watchdog even with zero monitors (used by `mole watch`). */
+  forceWatchdog?: boolean;
+};
 
 function extractApiKey(c: {
   req: { header: (n: string) => string | undefined };
@@ -44,9 +61,14 @@ function resolveUiDir(config: ServerConfig): string | null {
   return null;
 }
 
-export async function startMoleServer(config: ServerConfig): Promise<MoleServer> {
+export async function startMoleServer(
+  config: ServerConfig,
+  options: StartMoleServerOptions = {}
+): Promise<MoleServer> {
   const db = new MoleDb(config.dbPath);
   const bus = new EventBus();
+  const alertsConfig = loadAlertsConfig(options.alerts ?? {});
+  setTriggerAlertsRuntime(alertsConfig);
   const app = new Hono();
 
   if (config.corsOrigin) {
@@ -103,7 +125,7 @@ export async function startMoleServer(config: ServerConfig): Promise<MoleServer>
     return c.json({
       ok: h.ok,
       service: "mole",
-      version: "1.1.1",
+      version: MOLE_VERSION,
       dbPath: db.path,
       traces: h.traces,
       spans: h.spans,
@@ -199,7 +221,27 @@ export async function startMoleServer(config: ServerConfig): Promise<MoleServer>
     return c.json({ required: true, ok: key === config.apiKey });
   });
 
-  app.route("/api", createApiRoutes(db, bus));
+  let watchdog: Watchdog | null = null;
+  const effectiveAlerts: AlertsConfig | null =
+    alertsConfig ??
+    (options.forceWatchdog
+      ? {
+          uiBaseUrl: `http://${config.host === "0.0.0.0" ? "127.0.0.1" : config.host}:${config.port}`,
+          channels: {},
+          monitors: [],
+        }
+      : null);
+  const shouldWatch =
+    options.forceWatchdog ||
+    Boolean(effectiveAlerts && effectiveAlerts.monitors.length > 0);
+  if (shouldWatch && effectiveAlerts) {
+    watchdog = new Watchdog({ db, bus, config: effectiveAlerts });
+  }
+
+  app.route(
+    "/api",
+    createApiRoutes(db, bus, { alertsConfig: effectiveAlerts, watchdog })
+  );
 
   // Unmatched /api/* must return JSON 404 — never fall through to SPA index.html.
   app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));
@@ -265,10 +307,14 @@ export async function startMoleServer(config: ServerConfig): Promise<MoleServer>
     typeof address === "object" && address ? address.port : config.port;
   const url = `http://${config.host === "0.0.0.0" ? "127.0.0.1" : config.host}:${boundPort}`;
 
+  if (watchdog) watchdog.start();
+
   let closed = false;
   const close = async () => {
     if (closed) return;
     closed = true;
+    watchdog?.stop();
+    setTriggerAlertsRuntime(null);
     if (retentionTimer) clearInterval(retentionTimer);
     if (onSignal) {
       process.removeListener("SIGTERM", onSignal);
@@ -291,5 +337,13 @@ export async function startMoleServer(config: ServerConfig): Promise<MoleServer>
     process.once("SIGINT", onSignal);
   }
 
-  return { db, bus, config: { ...config, port: boundPort }, close, url };
+  return {
+    db,
+    bus,
+    config: { ...config, port: boundPort },
+    alertsConfig,
+    watchdog,
+    close,
+    url,
+  };
 }
